@@ -1,5 +1,9 @@
-"""XANES 2D analysis window: open a XANES 2D scan, register the images,
-pick points / regions and look at, normalise, compare and export spectra."""
+"""XANES analysis window: open a XANES 2D scan or a 3D XANES series of
+reconstructed volumes, register the frames, pick points / regions and look
+at, normalise, compare and export spectra and edge maps.
+
+3D scans are shown one plane at a time (XY, XZ or YZ slice); masks, maps,
+points and regions live in the full volume and are cut to the plane shown."""
 
 from __future__ import annotations
 
@@ -15,10 +19,11 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from . import background as bgm
 from . import sam3_backend
-from . import io, refs, registration, spectra
+from . import catalog, io, refs, registration, spectra
 
 pg.setConfigOptions(imageAxisOrder="row-major", antialias=True)
 
+APP = "XANES Analysis"
 COLORS = ["#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2",
           "#17becf", "#bcbd22", "#1f77b4", "#7f7f7f"]
 XANES_GUI_CURVES = [os.path.expanduser(p) for p in (
@@ -53,28 +58,50 @@ class Job(QtCore.QThread):
 
 # ── one spectrum on the plot ──────────────────────────────────────────────
 
+AXES = ("z", "y", "x")
+VIEWS = ("XY (z slice)", "XZ (y slice)", "YZ (x slice)")
+
+
 class Spectrum:
     def __init__(self, name, color, roi=None, point=None, marker=None):
         self.name, self.color = name, color
         self.roi = roi                 # pg ROI (regions) or None
-        self.point = point             # (row, col) for points
+        self.point = point             # (row, col) / (z, y, x) for points
         self.marker = marker           # scatter item on the image for points
+        # 3D regions: the shape drawn on a plane perpendicular to `axis`,
+        # extruded through `depth` slices centred on slice `center`
+        self.axis, self.center, self.depth = 0, 0, 1
         self.values: Optional[np.ndarray] = None
         self.curve: Optional[pg.PlotDataItem] = None
         self.item: Optional[QtWidgets.QListWidgetItem] = None
 
-    def describe(self) -> str:
+    def slab(self):
+        """(first, last + 1) slice of a 3D region along its axis."""
+        lo = self.center - (self.depth - 1) // 2
+        return lo, lo + self.depth
+
+    def describe(self, is3d: bool = False, avg: int = 1) -> str:
         if self.point is not None:
-            return f"{self.name}: point row {self.point[0]}, col {self.point[1]}"
+            if is3d:
+                z, y, x = self.point
+                return f"{self.name}: voxel z {z}, y {y}, x {x} (mean of {avg}×{avg}×{avg})"
+            return f"{self.name}: point row {self.point[0]}, col {self.point[1]} (mean of {avg}×{avg})"
         r = self.roi
         p, s = r.pos(), r.size()
         kind = type(r).__name__.replace("ROI", "").lower() or "region"
+        if is3d:
+            rows, cols = [a for k, a in enumerate(AXES) if k != self.axis]
+            lo, hi = self.slab()
+            where = (f" on the {VIEWS[self.axis].split()[0]} plane, slices "
+                     f"{AXES[self.axis]} {lo}–{hi - 1}; plane row = {rows}, col = {cols}")
+        else:
+            where = ""
         if isinstance(r, pg.PolyLineROI):
             pts = [(round(h.pos().x() + p.x(), 1), round(h.pos().y() + p.y(), 1))
                    for h in r.getHandles()]
-            return f"{self.name}: polygon (col,row) {pts}"
+            return f"{self.name}: polygon (col,row) {pts}{where}"
         return (f"{self.name}: {kind} col {p.x():.1f}, row {p.y():.1f}, "
-                f"width {s.x():.1f}, height {s.y():.1f}")
+                f"width {s.x():.1f}, height {s.y():.1f}{where}")
 
 
 # ── registration settings + result ────────────────────────────────────────
@@ -114,6 +141,30 @@ class RegisterDialog(QtWidgets.QDialog):
         self.upsample.setValue(20)
         self.upsample.setToolTip("Sub-pixel precision = 1 / this value.")
         f.addRow("Sub-pixel factor:", self.upsample)
+        row = QtWidgets.QHBoxLayout()
+        self.multiscale = QtWidgets.QCheckBox("Multi-scale")
+        self.multiscale.setChecked(True)
+        self.multiscale.setToolTip(
+            "Coarse to fine: the full search is done on a 2×-binned pyramid level; finer "
+            "levels only refine near that estimate, on a limited window. Faster on big "
+            "images and volumes, and less easily fooled by noise.")
+        row.addWidget(self.multiscale)
+        row.addWidget(QtWidgets.QLabel("levels"))
+        self.levels = QtWidgets.QSpinBox()
+        self.levels.setRange(0, 6)
+        self.levels.setSpecialValueText("auto")
+        self.levels.setToolTip("Pyramid levels (auto: coarsest level about 48 px on its "
+                               "shortest side)")
+        self.multiscale.toggled.connect(self.levels.setEnabled)
+        row.addWidget(self.levels)
+        row.addStretch()
+        f.addRow("Speed:", row)
+        if scan.is3d:
+            tip = QtWidgets.QLabel("3D: pick as reference a volume where the sample is sharp "
+                                   "(a badly reconstructed one makes every shift wrong).")
+            tip.setWordWrap(True)
+            tip.setStyleSheet("color: #888;")
+            f.addRow(tip)
         self.use_region = QtWidgets.QCheckBox("Only inside the registration region")
         self.use_region.setChecked(has_region)
         self.use_region.setEnabled(has_region)
@@ -141,10 +192,13 @@ class ShiftsDialog(QtWidgets.QDialog):
         pw.setLabel("bottom", "Energy", "eV")
         pw.getAxis("bottom").enableAutoSIPrefix(False)
         pw.setLabel("left", "Shift", "px")
-        pw.plot(energy, shifts[:, 1], pen="#1f77b4", symbol="o", symbolSize=5,
+        pw.plot(energy, shifts[:, -1], pen="#1f77b4", symbol="o", symbolSize=5,
                 symbolBrush="#1f77b4", name="x (columns)")
-        pw.plot(energy, shifts[:, 0], pen="#ff7f0e", symbol="o", symbolSize=5,
+        pw.plot(energy, shifts[:, -2], pen="#ff7f0e", symbol="o", symbolSize=5,
                 symbolBrush="#ff7f0e", name="y (rows)")
+        if shifts.shape[1] == 3:
+            pw.plot(energy, shifts[:, 0], pen="#2ca02c", symbol="o", symbolSize=5,
+                    symbolBrush="#2ca02c", name="z (slices)")
         v.addWidget(pw)
         mx = np.abs(shifts).max() if len(shifts) else 0
         v.addWidget(QtWidgets.QLabel(
@@ -490,14 +544,439 @@ class ReferenceDialog(QtWidgets.QDialog):
         super().reject()
 
 
+class Volume3DDialog(QtWidgets.QDialog):
+    """Open a 3D XANES series: the reconstructed volumes of one sample, one
+    per energy. Shows which files are used, a quick XY / XZ preview of the
+    highest-energy volume, and lets you choose the crop and binning (full
+    volumes are ~100 GB each)."""
+
+    PREVIEW = 400            # preview size (px) of the longest side
+
+    def __init__(self, parent, path: str, binning: int = 4):
+        super().__init__(parent)
+        self.setWindowTitle("Open 3D XANES series")
+        self.resize(1150, 780)
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            self.vols, self.notes = io.scan_series(io.find_series(path))
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        if not self.vols:
+            raise ValueError("no usable volumes:\n" + "\n".join(self.notes[:20]))
+        self.shape = self.vols[0].shape
+        nz, ny, nx = self.shape
+        self.step = max(1, int(np.ceil(max(nx, ny, nz) / self.PREVIEW)))
+        v = QtWidgets.QVBoxLayout(self)
+        e = [x.energy for x in self.vols]
+        head = QtWidgets.QLabel(
+            f"<b>{len(self.vols)} volumes</b>, {e[0]:.1f}–{e[-1]:.1f} eV, each "
+            f"{nx}×{ny}×{nz} (x×y×z) — {os.path.dirname(path)}")
+        head.setWordWrap(True)
+        v.addWidget(head)
+        if self.notes:
+            nl = QtWidgets.QPlainTextEdit("Left out:\n" + "\n".join(self.notes))
+            nl.setReadOnly(True)
+            nl.setMaximumHeight(90)
+            v.addWidget(nl)
+
+        # previews: XY (top view) and XZ (side view), linked through x
+        glw = pg.GraphicsLayoutWidget()
+        self.vb_xy = glw.addViewBox(row=0, col=0)
+        self.vb_xz = glw.addViewBox(row=0, col=1)
+        for vb, title in ((self.vb_xy, "XY"), (self.vb_xz, "XZ")):
+            vb.setAspectLocked(True)
+            vb.invertY(True)
+        self.im_xy, self.im_xz = pg.ImageItem(), pg.ImageItem()
+        self.vb_xy.addItem(self.im_xy)
+        self.vb_xz.addItem(self.im_xz)
+        pen = pg.mkPen("y", width=2)
+        s = self.step
+        self.roi_xy = pg.RectROI([0, 0], [nx / s, ny / s], pen=pen)
+        self.roi_xz = pg.RectROI([0, 0], [nx / s, nz / s], pen=pen)
+        for r in (self.roi_xy, self.roi_xz):
+            r.addScaleHandle([0, 0], [1, 1])
+        self.vb_xy.addItem(self.roi_xy)
+        self.vb_xz.addItem(self.roi_xz)
+        v.addWidget(glw, 1)
+        cap = QtWidgets.QLabel("Left: XY slice (top view). Right: XZ slice (side view). Drag the "
+                               "yellow boxes to the part of the sample to analyse.")
+        cap.setStyleSheet("color: #888;")
+        v.addWidget(cap)
+
+        g = QtWidgets.QGridLayout()
+        self.spins = {}
+        for row, (ax, n) in enumerate((("z", nz), ("y", ny), ("x", nx))):
+            g.addWidget(QtWidgets.QLabel(f"{ax} from"), row, 0)
+            for col, end in ((1, "lo"), (3, "hi")):
+                sb = QtWidgets.QSpinBox()
+                sb.setRange(0, n)
+                sb.setValue(0 if end == "lo" else n)
+                sb.setKeyboardTracking(False)
+                sb.valueChanged.connect(self._spins_changed)
+                self.spins[ax + end] = sb
+                g.addWidget(sb, row, col)
+            g.addWidget(QtWidgets.QLabel("to"), row, 2)
+        g.addWidget(QtWidgets.QLabel("Binning"), 0, 5)
+        self.binning = QtWidgets.QComboBox()
+        self.binning.addItems(["1", "2", "4", "8"])
+        self.binning.setCurrentText(str(binning if binning in (1, 2, 4, 8) else 4))
+        self.binning.setToolTip("Average b×b×b voxels while reading.")
+        self.binning.currentIndexChanged.connect(lambda _: self._estimate())
+        g.addWidget(self.binning, 0, 6)
+        g.addWidget(QtWidgets.QLabel("Files read at once"), 1, 5)
+        self.workers = QtWidgets.QSpinBox()
+        self.workers.setRange(1, 16)
+        self.workers.setValue(io.READ_WORKERS)
+        self.workers.setToolTip("Volumes read in parallel (separate processes). 4 is about "
+                                "2.7× faster than 1 on the beamline NFS; more helps little.")
+        self.workers.valueChanged.connect(lambda _: self._estimate())
+        g.addWidget(self.workers, 1, 6)
+        self.zprev = QtWidgets.QPushButton("XY preview at crop centre")
+        self.zprev.setToolTip("Re-read the XY preview in the middle of the z range, "
+                              "and the XZ preview through the middle of the y range")
+        self.zprev.clicked.connect(self._load_preview)
+        g.addWidget(self.zprev, 2, 5, 1, 2)
+        g.setColumnStretch(4, 1)
+        v.addLayout(g)
+        self.est = QtWidgets.QLabel("")
+        v.addWidget(self.est)
+        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok |
+                                        QtWidgets.QDialogButtonBox.Cancel)
+        bb.button(QtWidgets.QDialogButtonBox.Ok).setText("Load")
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+        self.roi_xy.sigRegionChangeFinished.connect(lambda _: self._roi_changed("xy"))
+        self.roi_xz.sigRegionChangeFinished.connect(lambda _: self._roi_changed("xz"))
+        self._load_preview()
+        self._estimate()
+
+    def _load_preview(self):
+        c = self.crop()
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            xy, xz = io.read_preview(self.vols[-1].path, self.step, z=(c[0] + c[1]) // 2,
+                                     y=(c[2] + c[3]) // 2)
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        for im, a in ((self.im_xy, xy), (self.im_xz, xz)):
+            fin = a[np.isfinite(a)]
+            lo, hi = np.percentile(fin, (1, 99)) if fin.size else (0, 1)
+            im.setImage(np.nan_to_num(a, nan=lo), levels=(lo, hi), autoLevels=False)
+        self.vb_xy.autoRange()
+        self.vb_xz.autoRange()
+
+    def crop(self):
+        return tuple(self.spins[a + e].value() for a in "zyx" for e in ("lo", "hi"))
+
+    def _spins_changed(self, *_):
+        z0, z1, y0, y1, x0, x1 = self.crop()
+        s = self.step
+        for r, (a0, a1, b0, b1) in ((self.roi_xy, (x0, x1, y0, y1)),
+                                    (self.roi_xz, (x0, x1, z0, z1))):
+            r.blockSignals(True)
+            r.setPos([a0 / s, b0 / s], update=False)
+            r.setSize([max(1, a1 - a0) / s, max(1, b1 - b0) / s])
+            r.blockSignals(False)
+        self._estimate()
+
+    def _roi_changed(self, which):
+        s = self.step
+        r = self.roi_xy if which == "xy" else self.roi_xz
+        p, sz = r.pos(), r.size()
+        x0, x1 = int(round(p.x() * s)), int(round((p.x() + sz.x()) * s))
+        b0, b1 = int(round(p.y() * s)), int(round((p.y() + sz.y()) * s))
+        vals = {"xlo": x0, "xhi": x1}
+        vals.update({"ylo": b0, "yhi": b1} if which == "xy" else {"zlo": b0, "zhi": b1})
+        for k, val in vals.items():
+            sb = self.spins[k]
+            sb.blockSignals(True)
+            sb.setValue(int(np.clip(val, 0, sb.maximum())))
+            sb.blockSignals(False)
+        self._spins_changed()
+
+    def _estimate(self):
+        b = int(self.binning.currentText())
+        try:
+            c = io.crop_for_binning(self.crop(), self.shape, b)
+        except ValueError as ex:
+            self.est.setText(str(ex))
+            return
+        read, mem, sec = io.read_estimate(self.shape, c, len(self.vols), b, self.workers.value())
+        dims = ((c[5] - c[4]) // b, (c[3] - c[2]) // b, (c[1] - c[0]) // b)
+        warn = "  — <b>more than half of this computer's free memory</b>" \
+            if mem > 0.5 * _free_memory_gb() else ""
+        self.est.setText(
+            f"Loaded volumes: {dims[0]}×{dims[1]}×{dims[2]} voxels (x×y×z) × {len(self.vols)} "
+            f"energies = <b>{mem:.1f} GB</b> in memory{warn}. Reads {read:.0f} GB from disk, "
+            f"roughly {sec / 60:.0f} min." if sec >= 90 else
+            f"Loaded volumes: {dims[0]}×{dims[1]}×{dims[2]} voxels (x×y×z) × {len(self.vols)} "
+            f"energies = <b>{mem:.1f} GB</b> in memory{warn}. Reads {read:.1f} GB from disk, "
+            f"roughly {sec:.0f} s.")
+
+    def values(self):
+        b = int(self.binning.currentText())
+        return self.vols, io.crop_for_binning(self.crop(), self.shape, b), b, self.workers.value()
+
+
+def _free_memory_gb() -> float:
+    try:
+        with open("/proc/meminfo") as fh:
+            for line in fh:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) / 1e6
+    except OSError:
+        pass
+    return float("inf")
+
+
+STATE_COLORS = {"ready": "#2ca02c", "partial": "#ff7f0e", "missing": "#d62728", "other": "#888888"}
+STATE_TIPS = {"ready": "ready to analyse", "partial": "some reconstructions missing — the "
+              "series opens with the ones there", "missing": "not reconstructed yet",
+              "other": "not a XANES dataset"}
+
+
+class _SortItem(QtWidgets.QTableWidgetItem):
+    """Table item sorted by a number (UserRole) instead of its text."""
+    def __lt__(self, other):
+        a, b = self.data(QtCore.Qt.UserRole), other.data(QtCore.Qt.UserRole)
+        if a is not None and b is not None:
+            return a < b
+        return super().__lt__(other)
+
+
+class DatasetPanel(QtWidgets.QWidget):
+    """Datasets of a beamline data folder in a table (like tomogui): XANES
+    2D files, 3D XANES series (with their reconstructions in the recon
+    folder) and aligned stacks. Double-click or Open → the 2D or 3D
+    workflow, depending on the row."""
+
+    open_requested = QtCore.pyqtSignal(object)        # catalog.Dataset
+    COLS = ["", "Dataset", "Type", "Pts", "Range (eV)", "Status", "Size", "Modified", ""]
+    SHORT = {"xanes2d": "2D", "xanes3d": "3D", "aligned2d": "Aligned 2D",
+             "aligned3d": "Aligned 3D", "tomo": "Tomo"}
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.datasets: List[catalog.Dataset] = []
+        self.current_path: Optional[str] = None
+        self._job: Optional[Job] = None
+        v = QtWidgets.QVBoxLayout(self)
+        v.setContentsMargins(4, 4, 4, 4)
+        g = QtWidgets.QGridLayout()
+        g.addWidget(QtWidgets.QLabel("Data Folder:"), 0, 0)
+        self.data_path = QtWidgets.QLineEdit()
+        self.data_path.returnPressed.connect(self.refresh)
+        g.addWidget(self.data_path, 0, 1)
+        b = QtWidgets.QPushButton("Browse")
+        b.setToolTip("Pick the experiment's data folder")
+        b.clicked.connect(self.browse)
+        g.addWidget(b, 0, 2)
+        self.refresh_btn = QtWidgets.QPushButton("Refresh")
+        self.refresh_btn.setToolTip("Scan the folder again (only changed files are re-read)")
+        self.refresh_btn.clicked.connect(self.refresh)
+        g.addWidget(self.refresh_btn, 0, 3)
+        g.addWidget(QtWidgets.QLabel("Recon Folder:"), 1, 0)
+        self.recon_path = QtWidgets.QLineEdit()
+        self.recon_path.setPlaceholderText("autofilled to <data folder>_rec — edit if recons live elsewhere")
+        self.recon_path.setToolTip("Where the reconstructions of 3D XANES scans are looked up "
+                                   "(<scan>_rec.h5)")
+        self.recon_path.returnPressed.connect(self.refresh)
+        g.addWidget(self.recon_path, 1, 1)
+        b2 = QtWidgets.QPushButton("Browse")
+        b2.clicked.connect(self.browse_recon)
+        g.addWidget(b2, 1, 2)
+        g.setColumnStretch(1, 1)
+        v.addLayout(g)
+        f = QtWidgets.QHBoxLayout()
+        self.filter = QtWidgets.QLineEdit()
+        self.filter.setPlaceholderText("Filter by name…")
+        self.filter.textChanged.connect(lambda _: self._apply_filter())
+        f.addWidget(self.filter, 1)
+        self.kind = QtWidgets.QComboBox()
+        self.kind.addItems(["All XANES", "XANES 2D", "XANES 3D", "Aligned"])
+        self.kind.currentIndexChanged.connect(lambda _: self._apply_filter())
+        f.addWidget(self.kind)
+        self.show_tomo = QtWidgets.QCheckBox("Tomography")
+        self.show_tomo.setToolTip("Also list tomography scans at one energy (not XANES)")
+        self.show_tomo.toggled.connect(lambda _: self._apply_filter())
+        f.addWidget(self.show_tomo)
+        v.addLayout(f)
+        self.table = QtWidgets.QTableWidget(0, len(self.COLS))
+        self.table.setHorizontalHeaderLabels(self.COLS)
+        self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
+        self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        hdr = self.table.horizontalHeader()
+        hdr.setSectionResizeMode(QtWidgets.QHeaderView.Interactive)
+        hdr.setSectionResizeMode(0, QtWidgets.QHeaderView.Fixed)
+        hdr.setStretchLastSection(False)
+        hdr.setMinimumSectionSize(8)
+        for c, w in enumerate((8, 200, 40, 36, 104, 110, 130, 88, 52)):
+            self.table.setColumnWidth(c, w)
+        self.table.cellDoubleClicked.connect(lambda r, _c: self._open_row(r))
+        v.addWidget(self.table, 1)
+        self.info = QtWidgets.QLabel("")
+        self.info.setStyleSheet("color: #888;")
+        self.info.setWordWrap(True)
+        v.addWidget(self.info)
+        self.progress = QtWidgets.QProgressBar()
+        self.progress.hide()
+        v.addWidget(self.progress)
+
+    # folder
+    def browse(self):
+        start = self.data_path.text().strip() or os.getcwd()
+        d = QtWidgets.QFileDialog.getExistingDirectory(self, "Select data folder", start)
+        if d:
+            self.set_folder(d)
+
+    def browse_recon(self):
+        start = self.recon_path.text().strip() or self.data_path.text().strip() or os.getcwd()
+        d = QtWidgets.QFileDialog.getExistingDirectory(self, "Select recon folder", start)
+        if d:
+            self.recon_path.setText(d)
+            self.refresh()
+
+    def set_folder(self, folder: str):
+        self.data_path.setText(folder)
+        cur = self.recon_path.text().strip()
+        if not cur or cur.endswith("_rec"):          # keep a custom recon folder
+            self.recon_path.setText(folder.rstrip("/") + "_rec")
+        self.refresh()
+
+    def recon_folder(self) -> Optional[str]:
+        return self.recon_path.text().strip() or None
+
+    def refresh(self):
+        folder = self.data_path.text().strip()
+        if not folder or not os.path.isdir(folder):
+            self.info.setText("Choose a data folder (Browse).")
+            return
+        if self._job is not None and self._job.isRunning():
+            return
+        _settings().setValue("datasets/folder", folder)
+        _settings().setValue("datasets/recon", self.recon_path.text().strip())
+        recon = self.recon_folder()
+        self.refresh_btn.setEnabled(False)
+        self.progress.setValue(0)
+        self.progress.show()
+        self.info.setText(f"Scanning {folder}…")
+        t0 = time.time()
+        self._job = Job(lambda p, s: catalog.scan_folder(folder, recon, p, s), self)
+        self._job.progress.connect(lambda i, n: (self.progress.setMaximum(n), self.progress.setValue(i)))
+        self._job.result.connect(lambda ds: self._fill(ds, time.time() - t0))
+        self._job.failed.connect(lambda m: self.info.setText(f"Scan failed: {m}"))
+        self._job.finished.connect(lambda: (self.progress.hide(), self.refresh_btn.setEnabled(True)))
+        self._job.start()
+
+    def stop(self):
+        if self._job is not None and self._job.isRunning():
+            self._job.stop()
+            self._job.wait(5000)
+
+    # table
+    def _fill(self, datasets, dt):
+        self.datasets = datasets
+        t = self.table
+        t.setSortingEnabled(False)
+        t.setRowCount(0)
+        for d in datasets:
+            r = t.rowCount()
+            t.insertRow(r)
+            mark = QtWidgets.QTableWidgetItem("")
+            mark.setBackground(QtGui.QColor(STATE_COLORS.get(d.state, "#888")))
+            mark.setToolTip(STATE_TIPS.get(d.state, ""))
+            mark.setData(QtCore.Qt.UserRole + 1, d)
+            t.setItem(r, 0, mark)
+            name = QtWidgets.QTableWidgetItem(d.name)
+            name.setToolTip(f"{d.name}\n{d.path}" + (f"\n{len(d.files)} scans" if len(d.files) > 1 else ""))
+            t.setItem(r, 1, name)
+            ty = QtWidgets.QTableWidgetItem(self.SHORT.get(d.kind, d.kind))
+            ty.setToolTip(d.label)
+            ty.setTextAlignment(QtCore.Qt.AlignCenter)
+            t.setItem(r, 2, ty)
+            n = _SortItem(str(d.n_energies))
+            n.setData(QtCore.Qt.UserRole, d.n_energies)
+            n.setTextAlignment(QtCore.Qt.AlignCenter)
+            t.setItem(r, 3, n)
+            rng = _SortItem(f"{d.e_min:.0f}–{d.e_max:.0f}" if np.isfinite(d.e_min) else "?")
+            rng.setData(QtCore.Qt.UserRole, float(d.e_min) if np.isfinite(d.e_min) else 0.0)
+            t.setItem(r, 4, rng)
+            st = QtWidgets.QTableWidgetItem(d.status)
+            st.setForeground(QtGui.QColor(STATE_COLORS.get(d.state, "#888")))
+            st.setToolTip(d.detail or STATE_TIPS.get(d.state, ""))
+            t.setItem(r, 5, st)
+            size = QtWidgets.QTableWidgetItem(d.size.replace(" (x×y×z)", ""))
+            size.setToolTip(f"{d.size}, {catalog.format_bytes(d.nbytes)} on disk")
+            t.setItem(r, 6, size)
+            mt = _SortItem(time.strftime("%m-%d %H:%M", time.localtime(d.mtime)))
+            mt.setData(QtCore.Qt.UserRole, d.mtime)
+            t.setItem(r, 7, mt)
+            btn = QtWidgets.QPushButton("Open")
+            btn.setEnabled(d.openable)
+            btn.setToolTip({"xanes2d": "Load the XANES 2D file",
+                            "xanes3d": "Choose crop and binning, then load the reconstructed volumes",
+                            }.get(d.kind, "Open"))
+            btn.clicked.connect(lambda _c, d=d: self.open_requested.emit(d))
+            t.setCellWidget(r, 8, btn)
+        t.setSortingEnabled(True)
+        self._apply_filter()
+        self.mark_current(self.current_path, getattr(self, "_current_series", None))
+        kinds = {}
+        for d in datasets:
+            kinds[d.label] = kinds.get(d.label, 0) + 1
+        self.info.setText(f"{len(datasets)} datasets ({', '.join(f'{v} {k}' for k, v in kinds.items())}) "
+                          f"— scanned in {dt:.1f} s. Double-click or Open to analyse.")
+
+    def _row_dataset(self, r) -> Optional["catalog.Dataset"]:
+        it = self.table.item(r, 0)
+        return it.data(QtCore.Qt.UserRole + 1) if it is not None else None
+
+    def _apply_filter(self):
+        text = self.filter.text().strip().lower()
+        want = {0: ("xanes2d", "xanes3d", "aligned2d", "aligned3d"), 1: ("xanes2d",),
+                2: ("xanes3d",), 3: ("aligned2d", "aligned3d")}[self.kind.currentIndex()]
+        for r in range(self.table.rowCount()):
+            d = self._row_dataset(r)
+            if d is None:
+                continue
+            ok = (d.kind in want or (d.kind == "tomo" and self.show_tomo.isChecked())) and \
+                (not text or text in d.name.lower())
+            self.table.setRowHidden(r, not ok)
+
+    def _open_row(self, r):
+        d = self._row_dataset(r)
+        if d is not None and d.openable:
+            self.open_requested.emit(d)
+
+    def mark_current(self, path: Optional[str], series: Optional[str] = None):
+        """Bold the row of the dataset open in the window (2D: by file; 3D:
+        by series name)."""
+        self.current_path, self._current_series = path, series
+        for r in range(self.table.rowCount()):
+            d = self._row_dataset(r)
+            bold = d is not None and (
+                (series is not None and d.kind == "xanes3d" and d.name == series) or
+                (series is None and path is not None and (path == d.path or path in d.files)))
+            for c in range(1, 8):
+                it = self.table.item(r, c)
+                if it is not None:
+                    f = it.font()
+                    f.setBold(bold)
+                    it.setFont(f)
+
+
 # ── main window ───────────────────────────────────────────────────────────
 
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("XANES 2D Analysis")
-        self.resize(1500, 900)
+        self.setWindowTitle(APP)
+        self.resize(1900, 950)
         self.scan: Optional[io.Scan] = None
+        self._reload_fn = None                     # how the current scan was opened
         self.spectra: List[Spectrum] = []
         self.point_spec: Optional[Spectrum] = None
         self.ref: Optional[tuple] = None            # (energy, mu, name)
@@ -512,6 +991,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.scalebar = None
         self.sb_cfg = load_scalebar_settings()
         self._build()
+        self._build_datasets()
         self._set_enabled(False)
 
     # ── layout ──────────────────────────────────────────────────────────
@@ -519,6 +999,8 @@ class MainWindow(QtWidgets.QMainWindow):
         tb = self.addToolBar("Main")
         tb.setMovable(False)
         self.act_open = tb.addAction("Open…", self.open_dialog)
+        self.act_open.setToolTip("XANES 2D file, a reconstructed volume of a 3D XANES series "
+                                 "(*_rec.h5 — the whole series is found), or a saved aligned stack")
         tb.addWidget(QtWidgets.QLabel("  Binning "))
         self.binning = QtWidgets.QComboBox()
         self.binning.addItems(["1", "2", "4"])
@@ -556,6 +1038,9 @@ class MainWindow(QtWidgets.QMainWindow):
         tb.addSeparator()
         self.act_ref = tb.addAction("Load reference…", self.load_reference_dialog)
         self.act_export = tb.addAction("Export spectra…", self.export_dialog)
+        self.act_maps = tb.addAction("Save maps…", self.save_maps_dialog)
+        self.act_maps.setToolTip("Edge-step and edge-energy maps of the whole image / volume "
+                                 "(pre/post-edge ranges from the plot) to HDF5 or TIFF")
 
         split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
         self.setCentralWidget(split)
@@ -585,6 +1070,24 @@ class MainWindow(QtWidgets.QMainWindow):
         srow.addWidget(self.slider, 1)
         srow.addWidget(self.e_lbl)
         lv.addLayout(srow)
+
+        # 3D: which plane through the volume is shown
+        self.slice_box = QtWidgets.QWidget()
+        zrow = QtWidgets.QHBoxLayout(self.slice_box)
+        zrow.setContentsMargins(0, 0, 0, 0)
+        self.view_combo = QtWidgets.QComboBox()
+        self.view_combo.addItems(VIEWS)
+        self.view_combo.setToolTip("Plane through the volume shown in the image")
+        self.view_combo.currentIndexChanged.connect(self._view_changed)
+        zrow.addWidget(self.view_combo)
+        self.slice_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.slice_slider.valueChanged.connect(lambda _: self._slice_changed())
+        zrow.addWidget(self.slice_slider, 1)
+        self.slice_lbl = QtWidgets.QLabel("—")
+        self.slice_lbl.setMinimumWidth(190)
+        zrow.addWidget(self.slice_lbl)
+        lv.addWidget(self.slice_box)
+        self.slice_box.hide()
 
         crow = QtWidgets.QHBoxLayout()
         self.display = QtWidgets.QComboBox()
@@ -619,9 +1122,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.pt_size.setValue(3)
         self.pt_size.setSuffix(" px")
         self.pt_size.setToolTip("A clicked point averages an N×N square around it.")
-        self.pt_size.valueChanged.connect(lambda _: self._update_spectrum(self.point_spec))
+        self.pt_size.valueChanged.connect(lambda _: (self._update_spectrum(self.point_spec),
+                                                     self._refresh_overlays()))
         crow.addWidget(self.pt_size)
         crow.addStretch()
+        lv.addLayout(crow)
+        crow = QtWidgets.QHBoxLayout()            # second row: overlays
         self.reg_region_chk = QtWidgets.QCheckBox("Registration region")
         self.reg_region_chk.setToolTip("A dashed box: registration compares only what "
                                        "is inside it. Put it on a sharp feature that is "
@@ -636,6 +1142,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sb_btn.setToolTip("Scale bar settings: pixel size, length, colour, size, position")
         self.sb_btn.clicked.connect(self.scalebar_dialog)
         crow.addWidget(self.sb_btn)
+        crow.addStretch()
         lv.addLayout(crow)
 
         brow = QtWidgets.QHBoxLayout()
@@ -669,8 +1176,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.thr.setSingleStep(0.01)
         self.thr.setToolTip("Pixels above this (post-edge mean absorption, lightly smoothed) "
                             "are sample. Set automatically by Find sample.")
+        self.thr.setKeyboardTracking(False)        # 3D segmentation takes seconds
         self.thr.valueChanged.connect(lambda _: self._segment())
         brow.addWidget(self.thr)
+        brow.addStretch()
+        lv.addLayout(brow)
+        brow = QtWidgets.QHBoxLayout()            # second row: what to do with it
         self.bg_sub = QtWidgets.QCheckBox("Subtract background")
         self.bg_sub.setToolTip("At every energy subtract the median absorption of the background "
                                "(away from the sample): empty areas become 0, and beam-intensity "
@@ -687,6 +1198,7 @@ class MainWindow(QtWidgets.QMainWindow):
         brow.addWidget(self.bg_outline)
         self.bg_info = QtWidgets.QLabel("")
         self.bg_info.setStyleSheet("color: #888;")
+        self.bg_info.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         brow.addWidget(self.bg_info)
         brow.addStretch()
         lv.addLayout(brow)
@@ -706,10 +1218,22 @@ class MainWindow(QtWidgets.QMainWindow):
                                  "next click adds a new one.")
         self.btn_keep.clicked.connect(self.keep_point)
         rrow.addWidget(self.btn_keep)
+        self.depth_lbl = QtWidgets.QLabel("  Region depth")
+        rrow.addWidget(self.depth_lbl)
+        self.depth = QtWidgets.QSpinBox()
+        self.depth.setRange(1, 10000)
+        self.depth.setValue(5)
+        self.depth.setSuffix(" slices")
+        self.depth.setToolTip("3D: a region is the shape drawn on the plane, extended through "
+                              "this many slices centred on the slice shown when it is placed "
+                              "or moved.")
+        rrow.addWidget(self.depth)
         lv.addLayout(rrow)
         hint = QtWidgets.QLabel("Click the image for the spectrum of a point. Add regions "
-                                "with the buttons; drag them, their spectrum follows.")
+                                "with the buttons; drag them, their spectrum follows. 3D: "
+                                "regions outside the slab of the slice shown are dashed.")
         hint.setStyleSheet("color: #888;")
+        hint.setWordWrap(True)
         lv.addWidget(hint)
         split.addWidget(left)
 
@@ -786,12 +1310,46 @@ class MainWindow(QtWidgets.QMainWindow):
         self.statusBar().addPermanentWidget(self.cancel_btn)
         self.reg_roi = None
 
+    def _build_datasets(self):
+        """Datasets of a data folder (table, like tomogui), docked on the left."""
+        self.datasets = DatasetPanel(self)
+        self.datasets.open_requested.connect(self.open_dataset)
+        self.dock = QtWidgets.QDockWidget("Datasets", self)
+        self.dock.setObjectName("datasets")
+        self.dock.setWidget(self.datasets)
+        self.dock.setFeatures(QtWidgets.QDockWidget.DockWidgetMovable |
+                              QtWidgets.QDockWidget.DockWidgetFloatable |
+                              QtWidgets.QDockWidget.DockWidgetClosable)
+        self.addDockWidget(QtCore.Qt.LeftDockWidgetArea, self.dock)
+        self.datasets.setMinimumWidth(360)
+        # sizes only stick once the window is laid out
+        QtCore.QTimer.singleShot(0, lambda: self.resizeDocks([self.dock], [760], QtCore.Qt.Horizontal))
+        act = self.dock.toggleViewAction()
+        act.setText("Datasets")
+        act.setToolTip("Show / hide the table of datasets in the data folder")
+        tb = self.findChild(QtWidgets.QToolBar)
+        tb.insertAction(self.act_open, act)
+        st = _settings()
+        if st.value("datasets/recon", ""):
+            self.datasets.recon_path.setText(st.value("datasets/recon", ""))
+
+    def open_dataset(self, d):
+        """Open a row of the dataset table with the workflow of its kind."""
+        if d.kind == "xanes3d":
+            self.open_series_dialog(d.path)         # a written reconstruction
+        else:
+            self.open_file(d.path)
+
+    def closeEvent(self, ev):
+        self.datasets.stop()
+        super().closeEvent(ev)
+
     def _set_enabled(self, on: bool):
         for w in (self.act_reload, self.act_register, self.act_save, self.act_export,
                   self.act_save_shifts, self.act_load_shifts, self.btn_find,
                   self.btn_rect, self.btn_ellipse, self.btn_polygon, self.btn_keep,
                   self.btn_remove, self.reg_region_chk, self.norm_chk, self.slider,
-                  self.sb_chk, self.sb_btn):
+                  self.sb_chk, self.sb_btn, self.act_maps, self.view_combo, self.slice_slider):
             w.setEnabled(on)
         self._bg_controls()
         self._map_controls()
@@ -808,7 +1366,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.job.progress.connect(lambda i, n: (self.progress.setMaximum(n),
                                                 self.progress.setValue(i)))
         self.job.result.connect(done)
-        self.job.failed.connect(lambda m: QtWidgets.QMessageBox.warning(self, "XANES 2D Analysis", m))
+        self.job.failed.connect(lambda m: QtWidgets.QMessageBox.warning(self, APP, m))
         self.job.finished.connect(lambda: (self.progress.hide(), self.cancel_btn.hide()))
         self.job.start()
 
@@ -816,31 +1374,107 @@ class MainWindow(QtWidgets.QMainWindow):
     def open_dialog(self):
         start = os.path.dirname(self.scan.path) if self.scan else os.getcwd()
         path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self, "Open XANES 2D file", start, "HDF5 (*.h5 *.hdf5 *.hdf);;All files (*)")
+            self, "Open XANES 2D file, 3D reconstruction or aligned stack", start,
+            "HDF5 (*.h5 *.hdf5 *.hdf);;All files (*)")
         if path:
             self.open_file(path)
 
     def open_file(self, path):
-        b, dark = int(self.binning.currentText()), self.dark.value()
+        """Open by content: XANES 2D file, aligned stack (2D/3D), or one
+        reconstructed volume of a 3D series (then the whole series)."""
+        kind = io.file_kind(path)
+        if kind == "tomo":
+            # tomocupy writes <folder>_rec/<name>_rec.h5
+            rec = os.path.join(os.path.dirname(os.path.abspath(path)) + "_rec",
+                               os.path.splitext(os.path.basename(path))[0] + "_rec.h5")
+            if os.path.exists(rec):
+                path, kind = rec, "recon"
+            else:
+                QtWidgets.QMessageBox.information(
+                    self, APP, f"{os.path.basename(path)} is a raw tomography scan. Reconstruct "
+                    "the scans of the series (tomocupy) and open one of the *_rec.h5 files.")
+                return
+        if kind == "recon":
+            self.open_series_dialog(path)
+        elif kind == "aligned":
+            self._open_with(path, lambda p, s: io.load_aligned(path, p, s))
+        elif kind == "xanes2d":
+            b, dark = int(self.binning.currentText()), self.dark.value()
+            self._open_with(path, lambda p, s: io.load_scan(path, b, dark, p, s))
+        else:
+            QtWidgets.QMessageBox.warning(self, APP, f"{os.path.basename(path)}: not a XANES 2D "
+                                          "file, a reconstruction or an aligned stack.")
+
+    def open_series_dialog(self, path):
+        try:
+            dlg = Volume3DDialog(self, path, int(self.binning.currentText()) * 2)
+        except Exception as ex:
+            QtWidgets.QMessageBox.warning(self, APP, f"Cannot open the series of "
+                                          f"{os.path.basename(path)}:\n{ex}")
+            return
+        if dlg.exec_() != QtWidgets.QDialog.Accepted:
+            return
+        vols, crop, b, workers = dlg.values()
+        self._open_with(vols[0].path, lambda p, s: io.load_volume_series(
+            vols, crop, b, p, s, workers=workers))
+
+    def _open_with(self, path, loader):
         t0 = time.time()
 
         def done(scan):
+            self._reload_fn = (path, loader)
             self._set_scan(scan)
-            self.statusBar().showMessage(
-                f"{os.path.basename(path)}: {scan.n} energies "
-                f"{scan.energy[0]:.1f}–{scan.energy[-1]:.1f} eV, images "
-                f"{scan.od.shape[2]}×{scan.od.shape[1]} (binning {b}), "
-                f"{scan.info.get('n_flats', '?')} references — {time.time() - t0:.1f} s")
-        self._run(f"Loading {os.path.basename(path)}…",
-                  lambda p, s: io.load_scan(path, b, dark, p, s), done)
+            self.datasets.mark_current(path, scan.info.get("series") if scan.is3d and
+                                       "files" in scan.info else None)
+            sh = scan.od.shape
+            if scan.is3d:
+                c = scan.info.get("crop")
+                msg = (f"{scan.info.get('series', os.path.basename(path))}: {scan.n} volumes "
+                       f"{scan.energy[0]:.1f}–{scan.energy[-1]:.1f} eV, {sh[3]}×{sh[2]}×{sh[1]} "
+                       f"voxels (x×y×z, binning {scan.binning}"
+                       + (f", crop z {c[0]}–{c[1]} y {c[2]}–{c[3]} x {c[4]}–{c[5]}" if c else "")
+                       + ")")
+                if scan.info.get("skipped"):
+                    msg += f"; left out: {'; '.join(scan.info['skipped'])}"
+            else:
+                msg = (f"{os.path.basename(path)}: {scan.n} energies "
+                       f"{scan.energy[0]:.1f}–{scan.energy[-1]:.1f} eV, images "
+                       f"{sh[2]}×{sh[1]} (binning {scan.binning})"
+                       + (f", {scan.info['n_flats']} references" if "n_flats" in scan.info else ""))
+            self.statusBar().showMessage(f"{msg} — {time.time() - t0:.1f} s")
+        self._run(f"Loading {os.path.basename(path)}…", loader, done)
 
     def reload(self):
-        if self.scan:
-            self.open_file(self.scan.path)
+        if self._reload_fn:
+            self._open_with(*self._reload_fn)
 
     def _set_scan(self, scan: io.Scan):
         self.scan = scan
-        self.setWindowTitle(f"XANES 2D Analysis — {os.path.basename(scan.path)}")
+        self.setWindowTitle(f"{APP} — {scan.info.get('series') or os.path.basename(scan.path)}"
+                            + (" (3D)" if scan.is3d else ""))
+        is3d = scan.is3d
+        # 3D: reconstructed absorption only — no references, no raw images
+        self.flat_chk.blockSignals(True)
+        self.flat_chk.setChecked(True if is3d else self.flat_chk.isChecked())
+        self.flat_chk.blockSignals(False)
+        self.flat_chk.setEnabled(scan.raw is not None)
+        self.dark.setEnabled(not is3d)
+        self.display.setItemText(0, "Absorption (reconstructed)" if is3d else
+                                 ("Absorption (−ln I/I0)" if self._flat_on() else "Absorption (−ln I), raw"))
+        self.display.model().item(1).setEnabled(not is3d)
+        if is3d and self.display.currentIndex() == 1:
+            self.display.setCurrentIndex(0)
+        self.seg_method.model().item(1).setEnabled(not is3d)      # SAM 3 is 2D only
+        if is3d:
+            self.seg_method.setCurrentIndex(0)
+        self.slice_box.setVisible(is3d)
+        self.depth_lbl.setVisible(is3d)
+        self.depth.setVisible(is3d)
+        if is3d:
+            self.view_combo.blockSignals(True)
+            self.view_combo.setCurrentIndex(0)
+            self.view_combo.blockSignals(False)
+            self._config_slice_slider(center=True)
         for sp in list(self.spectra):
             self._remove_spectrum(sp)
         self.point_spec = None
@@ -857,14 +1491,123 @@ class MainWindow(QtWidgets.QMainWindow):
         self.pre_region.setRegion((e[0], e[0] + 0.2 * span))
         self.post_region.setRegion((e[-1] - 0.3 * span, e[-1]))
         self._set_enabled(True)
+        if self.reg_roi is not None:
+            self.reg_region_chk.setChecked(False)
         self._show_frame(relevel=True)
         self.vb.autoRange()
         self._update_scalebar()
         self._replot_all()
 
+    # ── 3D: plane shown ─────────────────────────────────────────────────
+    def _axis(self) -> int:
+        return self.view_combo.currentIndex()
+
+    def _cut(self, a):
+        """The plane shown of a frame-shaped array (image / volume / mask /
+        map). 2D: unchanged."""
+        if a is None or not self.scan.is3d:
+            return a
+        idx = [slice(None)] * 3
+        idx[self._axis()] = self.slice_slider.value()
+        return a[tuple(idx)]
+
+    def _cut_stack(self, stack):
+        """(N, ...) → (N, h, w) for the plane shown."""
+        if not self.scan.is3d:
+            return stack
+        idx = [slice(None)] * 4
+        idx[self._axis() + 1] = self.slice_slider.value()
+        return stack[tuple(idx)]
+
+    def _plane_shape(self):
+        sh = self.scan.od.shape[1:]
+        if not self.scan.is3d:
+            return sh
+        return tuple(n for k, n in enumerate(sh) if k != self._axis())
+
+    def _voxel(self, r, c):
+        """Plane (row, col) → frame index tuple."""
+        if not self.scan.is3d:
+            return (r, c)
+        v = [r, c]
+        v.insert(self._axis(), self.slice_slider.value())
+        return tuple(v)
+
+    def _config_slice_slider(self, center=False):
+        n = self.scan.od.shape[1 + self._axis()]
+        cur = self.slice_slider.value()
+        self.slice_slider.blockSignals(True)
+        self.slice_slider.setRange(0, n - 1)
+        self.slice_slider.setValue(n // 2 if center else min(cur, n - 1))
+        self.slice_slider.blockSignals(False)
+        self._slice_label()
+
+    def _slice_label(self):
+        if self.scan is None or not self.scan.is3d:
+            return
+        ax, i = self._axis(), self.slice_slider.value()
+        n = self.scan.od.shape[1 + ax]
+        txt = f"{AXES[ax]} {i + 1}/{n}"
+        c = self.scan.info.get("crop")
+        if c:
+            txt += f"  (full res. {c[2 * ax] + int((i + 0.5) * self.scan.binning)})"
+        self.slice_lbl.setText(txt)
+
+    def _view_changed(self, _=None):
+        if self.scan is None or not self.scan.is3d:
+            return
+        self._config_slice_slider(center=True)
+        if self.reg_roi is not None:
+            self.reg_region_chk.setChecked(False)      # it was drawn on the other plane
+        self._maps = None
+        self._draw_outline()
+        self._show_frame(relevel=True)
+        self._refresh_overlays()
+        self.vb.autoRange()
+
+    def _slice_changed(self):
+        self._slice_label()
+        self._maps = None
+        self._draw_outline()
+        self._show_frame()
+        self._refresh_overlays()
+
+    def _refresh_overlays(self):
+        """3D: show regions drawn on this kind of plane (dashed when the slice
+        is outside their slab) and points near the slice shown."""
+        if self.scan is None:
+            return
+        for sp in self.spectra:
+            checked = sp.item.checkState() == QtCore.Qt.Checked
+            if sp.roi is not None:
+                if not self.scan.is3d:
+                    sp.roi.setVisible(checked)
+                    continue
+                same = sp.axis == self._axis()
+                sp.roi.setVisible(checked and same)
+                lo, hi = sp.slab()
+                inside = lo <= self.slice_slider.value() < hi
+                sp.roi.setPen(pg.mkPen(sp.color, width=2,
+                                       style=QtCore.Qt.SolidLine if inside else QtCore.Qt.DashLine))
+            if sp.marker is not None:
+                self._place_marker(sp)
+                sp.marker.setVisible(checked and self._marker_near(sp))
+
+    def _marker_near(self, sp) -> bool:
+        if not self.scan.is3d:
+            return True
+        k = self.pt_size.value() // 2
+        return abs(sp.point[self._axis()] - self.slice_slider.value()) <= k
+
+    def _place_marker(self, sp):
+        pt = sp.point
+        if self.scan.is3d:
+            pt = [v for k, v in enumerate(pt) if k != self._axis()]
+        sp.marker.setData([pt[1] + 0.5], [pt[0] + 0.5])
+
     # ── image ───────────────────────────────────────────────────────────
     def _flat_on(self) -> bool:
-        return self.flat_chk.isChecked()
+        return self.flat_chk.isChecked() or self.scan is None or self.scan.raw is None
 
     def _frame(self, i):
         """Image i as displayed: flat-field corrected or raw, as absorption
@@ -874,20 +1617,20 @@ class MainWindow(QtWidgets.QMainWindow):
         b = 0.0 if b is None else float(b[i])
         with np.errstate(divide="ignore", invalid="ignore"):
             if self._flat_on():
-                f = self.scan.od[i] - b
+                f = self._cut(self.scan.od[i]) - b
                 out = np.exp(-f) if trans else f
             elif trans:
                 out = self.scan.raw[i] * np.exp(b)      # I / I_background when subtracting
             else:
                 out = -np.log(self.scan.raw[i]) - b
         if self.bg_hide.isChecked() and self.sample_mask is not None:
-            out = np.where(self.sample_mask, out, np.nan)
+            out = np.where(self._cut(self.sample_mask), out, np.nan)
         return out
 
     def _toggle_flat(self, on):
         self.display.setItemText(0, "Absorption (−ln I/I0)" if on else "Absorption (−ln I), raw")
         self.display.setItemText(1, "Transmission (I/I0)" if on else "Intensity (counts), raw")
-        if self.scan is None:
+        if self.scan is None or self.scan.raw is None:
             return
         self._maps = None
         if self.sample_mask is not None and not self._sam_mode():
@@ -898,7 +1641,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._set_plot_label()
 
     def _set_plot_label(self):
-        base = "Absorption −ln(I/I0)" if self._flat_on() else "−ln(I), no flat-field correction"
+        base = ("Absorption (reconstructed)" if self.scan is not None and self.scan.is3d else
+                "Absorption −ln(I/I0)" if self._flat_on() else "−ln(I), no flat-field correction")
         self.plot.setLabel("left", ("Normalized " + base[0].lower() + base[1:])
                            if self.norm_chk.isChecked() else base)
 
@@ -931,16 +1675,16 @@ class MainWindow(QtWidgets.QMainWindow):
             self._show_frame(relevel=True)
 
     def _get_maps(self):
+        """Edge maps of the plane shown (3D: computed per slice, instantly;
+        Save maps… does the whole volume)."""
         if self._maps is None and self.scan is not None:
             QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
             try:
-                stack = self._active_abs_stack()
-                b = self._bg_levels()
-                if b is not None:
-                    stack = stack - b[:, None, None]
-                self._maps = spectra.edge_maps(self.scan.energy, stack,
+                self._maps = spectra.edge_maps(self.scan.energy,
+                                               self._cut_stack(self._active_abs_stack()),
                                                self.pre_region.getRegion(),
-                                               self.post_region.getRegion())
+                                               self.post_region.getRegion(),
+                                               offset=self._bg_levels())
             finally:
                 QtWidgets.QApplication.restoreOverrideCursor()
         return self._maps
@@ -948,13 +1692,14 @@ class MainWindow(QtWidgets.QMainWindow):
     def _map_image(self):
         step, e_half = self._get_maps()
         hide = self.bg_hide.isChecked() and self.sample_mask is not None
+        mask = self._cut(self.sample_mask) if hide else None
         if self._map_mode() == 2:
-            return np.where(self.sample_mask, step, np.nan) if hide else step
+            return np.where(mask, step, np.nan) if hide else step
         ref = np.nanpercentile(step, 99) if np.isfinite(step).any() else 0
         out = e_half.copy()
         out[~(step >= ref * self.mask.value() / 100.0)] = np.nan
         if hide:
-            out[~self.sample_mask] = np.nan
+            out[~mask] = np.nan
         return out
 
     def _show_frame(self, i=None, relevel=False):
@@ -986,6 +1731,8 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self.img.setImage(frame, autoLevels=False)
         self.e_lbl.setText(f"{self.scan.energy[i]:.2f} eV  ({i + 1}/{self.scan.n})")
+        self.e_lbl.setToolTip(os.path.basename(self.scan.info["files"][i])
+                              if "files" in self.scan.info else "")
         self.e_line.show()
         self.e_line.setValue(self.scan.energy[i])
 
@@ -1012,8 +1759,12 @@ class MainWindow(QtWidgets.QMainWindow):
     def find_sample(self):
         if self.scan is None:
             return
-        self._contrast = bgm.contrast_image(self.scan.energy, self._active_abs_stack(),
-                                            self.post_region.getRegion())
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            self._contrast = bgm.contrast_image(self.scan.energy, self._active_abs_stack(),
+                                                self.post_region.getRegion())
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
         if self._sam_mode():
             self._find_sample_sam3()
             return
@@ -1049,14 +1800,21 @@ class MainWindow(QtWidgets.QMainWindow):
     def _segment(self):
         if self.scan is None or self._contrast is None or self._sam_mode():
             return
-        self._set_mask(bgm.segment_sample(self._contrast, self.thr.value()), "threshold")
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            mask = bgm.segment_sample(self._contrast, self.thr.value())
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        self._set_mask(mask, "threshold")
 
     def _set_mask(self, mask, how: str):
         self.sample_mask = mask
         self._bg_cache = {}
         frac = 100.0 * self.sample_mask.mean()
-        nbg = int(bgm.background_pixels(self.sample_mask).sum())
-        self.bg_info.setText(f"{how}: sample {frac:.0f}% of image, {nbg} background px")
+        nbg = int(self._background_px().sum())
+        what = "volume" if self.scan.is3d else "image"
+        self.bg_info.setText(f"{how}: sample {frac:.0f}% of {what}, {nbg} background "
+                             f"{'voxels' if self.scan.is3d else 'px'}")
         self._bg_controls()
         self._draw_outline()
         self._bg_changed()
@@ -1066,7 +1824,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.outline_img.clear()
             return
         from scipy import ndimage
-        m = self.sample_mask
+        m = self._cut(self.sample_mask)
         edge = m & ~ndimage.binary_erosion(m)
         rgba = np.zeros(m.shape + (4,), np.ubyte)
         rgba[edge] = (0, 255, 255, 255)
@@ -1078,9 +1836,21 @@ class MainWindow(QtWidgets.QMainWindow):
             return None
         key = self._flat_on()
         if key not in self._bg_cache:
-            bg = bgm.background_pixels(self.sample_mask)
-            self._bg_cache[key] = bgm.background_levels(self._active_abs_stack(), bg)
+            QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+            try:
+                self._bg_cache[key] = bgm.background_levels(self._active_abs_stack(),
+                                                            self._background_px())
+            finally:
+                QtWidgets.QApplication.restoreOverrideCursor()
         return self._bg_cache[key]
+
+    def _background_px(self):
+        """Background = away from the sample; in 3D also inside the
+        reconstruction circle (outside it there is no data)."""
+        bg = bgm.background_pixels(self.sample_mask)
+        if self.scan.is3d and self._contrast is not None:
+            bg &= np.isfinite(self._contrast)
+        return bg
 
     def _bg_changed(self, spectra_too=True):
         if self.scan is None:
@@ -1144,24 +1914,26 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         p = self.img.mapFromScene(pos)
         r, c = int(p.y()), int(p.x())
-        h, w = self.scan.od.shape[1:]
+        h, w = self._plane_shape()
         if 0 <= r < h and 0 <= c < w:
+            where = (", ".join(f"{a} {v}" for a, v in zip(AXES, self._voxel(r, c)))
+                     if self.scan.is3d else f"row {r}, col {c}")
             mode = self._map_mode()
             if mode:
                 v = self._map_image()[r, c]
                 txt = (f"edge energy {v:.1f} eV" if mode == 1 else f"edge step {v:.3f}") \
                     if np.isfinite(v) else "masked"
-                self.statusBar().showMessage(f"row {r}, col {c}: {txt}")
+                self.statusBar().showMessage(f"{where}: {txt}")
             else:
                 v = self._frame(self.slider.value())[r, c]
-                self.statusBar().showMessage(f"row {r}, col {c}: {v:.4f}")
+                self.statusBar().showMessage(f"{where}: {v:.4g}")
 
     def _on_click(self, ev):
         if self.scan is None or ev.button() != QtCore.Qt.LeftButton or ev.double():
             return
         p = self.img.mapFromScene(ev.scenePos())
         r, c = int(p.y()), int(p.x())
-        h, w = self.scan.od.shape[1:]
+        h, w = self._plane_shape()
         if not (0 <= r < h and 0 <= c < w):
             return
         # clicks on a region / its handles belong to the region
@@ -1173,16 +1945,17 @@ class MainWindow(QtWidgets.QMainWindow):
                                         brush=None, symbol="+")
             self.vb.addItem(marker)
             self.point_spec = self._add_spectrum(Spectrum("Point", self._next_color(),
-                                                          point=(r, c), marker=marker))
+                                                          point=self._voxel(r, c), marker=marker))
         sp = self.point_spec
-        sp.point = (r, c)
-        sp.marker.setData([c + 0.5], [r + 0.5])
+        sp.point = self._voxel(r, c)
+        self._place_marker(sp)
         sp.marker.setPen(pg.mkPen(sp.color, width=2))
+        sp.marker.setVisible(True)
         self._update_spectrum(sp)
 
     def _toggle_reg_region(self, on):
         if on and self.scan is not None:
-            h, w = self.scan.od.shape[1:]
+            h, w = self._plane_shape()
             self.reg_roi = pg.RectROI([w * 0.25, h * 0.25], [w * 0.5, h * 0.5],
                                       pen=pg.mkPen("y", width=2, style=QtCore.Qt.DashLine))
             self.vb.addItem(self.reg_roi)
@@ -1191,13 +1964,21 @@ class MainWindow(QtWidgets.QMainWindow):
             self.reg_roi = None
 
     def _reg_region(self):
+        """Registration region as bounds per frame axis: the dashed box on
+        the image (3D: the box on the plane shown × all slices)."""
         if self.reg_roi is None:
             return None
-        h, w = self.scan.od.shape[1:]
+        h, w = self._plane_shape()
         p, s = self.reg_roi.pos(), self.reg_roi.size()
         x0, y0 = int(max(0, p.x())), int(max(0, p.y()))
         x1, y1 = int(min(w, p.x() + s.x())), int(min(h, p.y() + s.y()))
-        return (y0, y1, x0, x1) if (y1 - y0 > 8 and x1 - x0 > 8) else None
+        if not (y1 - y0 > 8 and x1 - x0 > 8):
+            return None
+        if not self.scan.is3d:
+            return (y0, y1, x0, x1)
+        bounds = [(y0, y1), (x0, x1)]
+        bounds.insert(self._axis(), (0, self.scan.od.shape[1 + self._axis()]))
+        return tuple(v for pair in bounds for v in pair)
 
     # ── spectra ─────────────────────────────────────────────────────────
     def _next_color(self):
@@ -1220,7 +2001,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def add_roi(self, kind):
         if self.scan is None:
             return
-        h, w = self.scan.od.shape[1:]
+        h, w = self._plane_shape()
         self._n_roi += 1
         color = self._next_color()
         pen = pg.mkPen(color, width=2)
@@ -1234,7 +2015,17 @@ class MainWindow(QtWidgets.QMainWindow):
                                  closed=True, pen=pen)
         self.vb.addItem(roi)
         sp = self._add_spectrum(Spectrum(f"Region {self._n_roi}", color, roi=roi))
-        roi.sigRegionChangeFinished.connect(lambda _r, sp=sp: self._update_spectrum(sp))
+        if self.scan.is3d:
+            sp.axis, sp.center, sp.depth = self._axis(), self.slice_slider.value(), self.depth.value()
+        roi.sigRegionChangeFinished.connect(lambda _r, sp=sp: self._region_moved(sp))
+        self._update_spectrum(sp)
+        self._refresh_overlays()
+
+    def _region_moved(self, sp):
+        """3D: a region moved on a slice is re-centred on that slice."""
+        if self.scan is not None and self.scan.is3d and sp.axis == self._axis():
+            sp.center, sp.depth = self.slice_slider.value(), self.depth.value()
+            self._refresh_overlays()
         self._update_spectrum(sp)
 
     def keep_point(self):
@@ -1254,24 +2045,49 @@ class MainWindow(QtWidgets.QMainWindow):
             if sp.item.checkState() == QtCore.Qt.Checked:
                 legend.addItem(sp.curve, sp.name)
 
+    def _roi_plane_mask(self, roi) -> np.ndarray:
+        """Pixels of the plane inside a region (pixel centre inside the
+        shape): the ROI outline painted into an image the size of the plane."""
+        h, w = self._plane_shape()
+        path = self.img.mapFromItem(roi, roi.shape())
+        qimg = QtGui.QImage(w, h, QtGui.QImage.Format_Grayscale8)
+        qimg.fill(0)
+        painter = QtGui.QPainter(qimg)
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(QtGui.QColor(255, 255, 255))
+        painter.drawPath(path)
+        painter.end()
+        ptr = qimg.constBits()
+        ptr.setsize(qimg.byteCount())
+        arr = np.frombuffer(ptr, np.uint8).reshape(h, qimg.bytesPerLine())[:, :w]
+        return arr > 127
+
     def _extract(self, sp: Spectrum) -> np.ndarray:
         """Absorption spectrum: mean over the point / region of -ln(I/I0)
-        (flat-field corrected) or of -ln(I) (raw)."""
+        (flat-field corrected), of -ln(I) (raw), or of the reconstructed
+        absorption (3D)."""
         flat = self._flat_on()
         stack = self.scan.od if flat else self.scan.raw
         to_abs = (lambda v: v) if flat else (lambda v: -np.log(v))
         n = stack.shape[0]
         if sp.point is not None:
-            r, c = sp.point
             k = self.pt_size.value() // 2
-            block = stack[:, max(0, r - k):r + k + 1, max(0, c - k):c + k + 1]
+            sl = tuple(slice(max(0, v - k), v + k + 1) for v in sp.point)
+            block = stack[(slice(None),) + sl]
             return np.nanmean(to_abs(block.reshape(n, -1)), axis=1)
-        region = sp.roi.getArrayRegion(stack, self.img, axes=(1, 2), order=0)
-        mask = sp.roi.getArrayRegion(np.ones(stack.shape[1:], np.float32), self.img,
-                                     axes=(0, 1), order=0) > 0.5
-        if region.size == 0 or not mask.any():
+        mask = self._roi_plane_mask(sp.roi)
+        if not mask.any():
             return np.full(n, np.nan)
-        return np.nanmean(to_abs(region[:, mask]), axis=1)
+        if not self.scan.is3d:
+            return np.nanmean(to_abs(stack[:, mask]), axis=1)
+        lo, hi = sp.slab()
+        lo, hi = max(0, lo), min(stack.shape[1 + sp.axis], hi)
+        idx = [slice(None)] * 4
+        idx[1 + sp.axis] = slice(lo, hi)
+        sub = np.moveaxis(stack[tuple(idx)], 1 + sp.axis, 1)       # (N, depth, rows, cols)
+        if sub.shape[2:] != mask.shape:                            # drawn on another plane size
+            return np.full(n, np.nan)
+        return np.nanmean(sub[:, :, mask].reshape(n, -1), axis=1)
 
     def _update_spectrum(self, sp: Optional[Spectrum]):
         if sp is None or self.scan is None:
@@ -1352,10 +2168,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._rename_curve(sp)
         visible = item.checkState() == QtCore.Qt.Checked
         sp.curve.setVisible(visible)
-        if sp.roi is not None:
-            sp.roi.setVisible(visible)
-        if sp.marker is not None:
-            sp.marker.setVisible(visible)
+        self._refresh_overlays()
 
     def _remove_spectrum(self, sp: Spectrum):
         self.plot.removeItem(sp.curve)
@@ -1444,13 +2257,18 @@ class MainWindow(QtWidgets.QMainWindow):
         mode = "neighbour" if dlg.mode.currentIndex() == 1 else "reference"
         region = region if dlg.use_region.isChecked() else None
         smooth, up = dlg.smooth.value(), dlg.upsample.value()
+        ms, lv = dlg.multiscale.isChecked(), (dlg.levels.value() or None)
         od, raw = self.scan.od, self.scan.raw
         # Compare the images as shown (corrected or raw); the shifts are then
         # applied to both stacks so the toggle stays consistent.
         compare = od if self._flat_on() else raw
+        if self.scan.is3d:
+            self.statusBar().showMessage("Registering volumes (3D phase correlation) — "
+                                         "a registration region makes it much faster.")
 
         def compute(p, s):
-            return registration.register_stack(compare, ref_i, region, up, smooth, mode, p, s)
+            return registration.register_stack(compare, ref_i, region, up, smooth, mode, p, s,
+                                               multiscale=ms, levels=lv)
 
         def computed(shifts):
             self._preview_and_apply(
@@ -1466,8 +2284,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
         def apply(p, s):
             n = len(shifts)
-            registration.apply_shifts(od, shifts, lambda i, _n: p(i, 2 * n))
-            registration.apply_shifts(raw, shifts, lambda i, _n: p(n + i, 2 * n))
+            k = 1 if raw is None else 2
+            registration.apply_shifts(od, shifts, lambda i, _n: p(i, k * n))
+            if raw is not None:
+                registration.apply_shifts(raw, shifts, lambda i, _n: p(n + i, 2 * n))
             return shifts
 
         def applied(sh):
@@ -1511,6 +2331,11 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception as ex:
             QtWidgets.QMessageBox.warning(self, "Load shifts", f"Cannot read {path}:\n{ex}")
             return
+        if full.shape[1] != self.scan.ndim:
+            QtWidgets.QMessageBox.warning(
+                self, "Load shifts", f"{os.path.basename(path)} has {full.shape[1]}D shifts; "
+                f"this scan is {self.scan.ndim}D.")
+            return
         shifts, outside = io.shifts_for_scan(self.scan.energy, self.scan.binning, e_saved, full)
         what = f"Applied shifts from {os.path.basename(path)}"
         if outside:
@@ -1526,6 +2351,33 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._run("Saving…", lambda p, s: io.save_aligned(self.scan, path) or path,
                   lambda pth: self.statusBar().showMessage(f"Saved {pth}"))
+
+    def save_maps_dialog(self):
+        if self.scan is None:
+            return
+        base = os.path.splitext(self.scan.path)[0] + "_maps.h5"
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Save edge maps", base, "HDF5 (*.h5);;TIFF (*.tif)")
+        if not path:
+            return
+        e, pre, post = self.scan.energy, self.pre_region.getRegion(), self.post_region.getRegion()
+        stack, offset = self._active_abs_stack(), self._bg_levels()
+        hide = self.sample_mask if (self.bg_hide.isChecked() and self.sample_mask is not None) else None
+        frac = self.mask.value() / 100.0
+        attrs = {"source": self.scan.path, "binning": self.scan.binning,
+                 "background_subtracted": offset is not None}
+        if "crop" in self.scan.info:
+            attrs["crop"] = np.asarray(self.scan.info["crop"])
+
+        def run(p, s):
+            step, e_half = spectra.edge_maps(e, stack, pre, post, p, s, offset=offset)
+            if hide is not None:
+                step[~hide] = np.nan
+                e_half[~hide] = np.nan
+            spectra.save_maps(path, step, e_half, pre, post, frac, attrs)
+            return path
+        self._run("Computing edge maps of the whole " + ("volume" if self.scan.is3d else "image") + "…",
+                  run, lambda pth: self.statusBar().showMessage(f"Saved edge maps to {pth}"))
 
     # ── export ──────────────────────────────────────────────────────────
     def export_dialog(self):
@@ -1544,17 +2396,31 @@ class MainWindow(QtWidgets.QMainWindow):
     def export(self, path, shown=None):
         shown = shown if shown is not None else [s for s in self.spectra if s.values is not None]
         e = self.scan.energy
-        cols, header = {}, [f"source: {self.scan.path}",
-                            f"binning: {self.scan.binning}, dark: {self.scan.dark}",
-                            ("flat-field correction: on, each image divided by its own reference; "
-                             "absorption = -ln(I/I0)") if self._flat_on() else
-                            "flat-field correction: OFF (raw images); absorption = -ln(I)"]
-        header.append("registration: " + ("applied, shifts (dy,dx px) per energy: " +
-                      "; ".join(f"{a:.2f},{b:.2f}" for a, b in self.scan.shifts)
+        if self.scan.is3d:
+            c = self.scan.info.get("crop")
+            cols, header = {}, [
+                f"source: 3D XANES series {self.scan.info.get('series', '')} "
+                f"({os.path.dirname(self.scan.path)}), {self.scan.n} reconstructed volumes",
+                f"binning: {self.scan.binning}" + (f", crop (full-resolution voxels) z {c[0]}-{c[1]}, "
+                                                   f"y {c[2]}-{c[3]}, x {c[4]}-{c[5]}" if c else ""),
+                "coordinates below are loaded voxels: full resolution = crop start + "
+                "binning × (index + 0.5)",
+                "absorption = reconstructed value (tomocupy)"]
+            if "files" in self.scan.info:
+                header.append("files: " + ", ".join(os.path.basename(f) for f in self.scan.info["files"]))
+        else:
+            cols, header = {}, [f"source: {self.scan.path}",
+                                f"binning: {self.scan.binning}, dark: {self.scan.dark}",
+                                ("flat-field correction: on, each image divided by its own reference; "
+                                 "absorption = -ln(I/I0)") if self._flat_on() else
+                                "flat-field correction: OFF (raw images); absorption = -ln(I)"]
+        axes = "dz,dy,dx" if self.scan.is3d else "dy,dx"
+        header.append("registration: " + (f"applied, shifts ({axes} px) per energy: " +
+                      "; ".join(",".join(f"{v:.2f}" for v in row) for row in self.scan.shifts)
                       if self.scan.shifts is not None else "none"))
         b = self._bg_levels()
         if b is not None:
-            nbg = int(bgm.background_pixels(self.sample_mask).sum())
+            nbg = int(self._background_px().sum())
             how = (f"SAM 3 prompt '{self.sam_prompt.text()}'" if self._sam_mode()
                    else f"threshold {self.thr.value():.4g}")
             header.append(f"background: subtracted per energy (median of {nbg} background px; "
@@ -1565,7 +2431,7 @@ class MainWindow(QtWidgets.QMainWindow):
             header.append(f"normalization: pre-edge {self.pre_region.getRegion()}, "
                           f"post-edge {self.post_region.getRegion()} eV")
         for sp in shown:
-            header.append(sp.describe())
+            header.append(sp.describe(self.scan.is3d, self.pt_size.value()))
             cols[sp.name] = sp.values
             if norm:
                 cols[f"{sp.name} (normalized)"] = self._shown(sp.values)[0]
@@ -1581,8 +2447,11 @@ class MainWindow(QtWidgets.QMainWindow):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="XANES 2D analysis: registration and spectra")
-    ap.add_argument("file", nargs="?", help="XANES 2D HDF5 file to open")
+    ap = argparse.ArgumentParser(description="XANES analysis (2D and 3D): registration, "
+                                 "spectra and edge maps")
+    ap.add_argument("file", nargs="?", help="data folder (listed in the Datasets table), a "
+                    "XANES 2D HDF5 file, a reconstructed volume (*_rec.h5) of a 3D XANES "
+                    "series, or a saved aligned stack")
     ap.add_argument("--bin", type=int, choices=(1, 2, 4), default=None,
                     help="binning when loading (default 2)")
     args = ap.parse_args(argv)
@@ -1591,8 +2460,16 @@ def main(argv=None):
     if args.bin:
         w.binning.setCurrentText(str(args.bin))
     w.show()
-    if args.file:
-        w.open_file(args.file)
+    if args.file and os.path.isdir(args.file):
+        w.datasets.set_folder(os.path.abspath(args.file))
+    else:
+        last = _settings().value("datasets/folder", "")
+        if args.file:
+            folder = os.path.dirname(os.path.abspath(args.file))
+            w.datasets.set_folder(folder[:-4] if folder.endswith("_rec") else folder)
+            w.open_file(args.file)
+        elif last and os.path.isdir(last):
+            w.datasets.set_folder(last)
     w.start_auto_download()
     return app.exec_()
 

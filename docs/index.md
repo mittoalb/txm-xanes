@@ -1,7 +1,8 @@
-# xanes2d-analysis: analysing XANES 2D scans
+# xanes2d-analysis: analysing XANES 2D and 3D scans
 
 **xanes2d-analysis** opens the files written by **XANES 2D** (and by
-DataMap's 2D XANES action) and turns them into spectra and maps:
+DataMap's 2D XANES action) — and 3D XANES series of reconstructed volumes,
+see {doc}`xanes3d` — and turns them into spectra and maps:
 
 1. every image is divided by its own reference image (flat-field
    correction);
@@ -23,8 +24,11 @@ reference from the library (right). Synthetic demonstration data.
 
 ## Quick start
 
-1. Start it: `xanes2d-analysis`, or `xanes2d-analysis my_scan_001.h5`.
-2. **Open…** the XANES 2D file. Keep **Binning** at 2 for large images.
+1. Start it: `xanes2d-analysis`, `xanes2d-analysis /data/my_experiment` or
+   `xanes2d-analysis my_scan_001.h5`.
+2. In the **Datasets** table ({doc}`datasets`) pick the experiment folder
+   and double-click a dataset — or **Open…** a file. Keep **Binning** at 2
+   for large images.
 3. **Register…** → **Compute shifts** → check the plot → **Apply**.
 4. Optionally **Find sample** and tick **Subtract background** (see
    {doc}`background`).
@@ -36,6 +40,7 @@ reference from the library (right). Synthetic demonstration data.
 ```{toctree}
 :maxdepth: 2
 
+datasets
 opening
 registration
 background
@@ -44,5 +49,6 @@ spectra
 maps
 references
 export
+xanes3d
 troubleshooting
 ```

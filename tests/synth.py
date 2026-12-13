@@ -51,3 +51,57 @@ def make_file(path, n_e=31, shape=(120, 160), ref_every=3, drift_px=3.0, seed=1,
         f["exchange/energy"] = energies
         f.attrs["format"] = "xanes_gui.gui_2d v1"
     return energies, drifts, disc_a, disc_b
+
+
+def make_volume_series(folder, n_e=21, shape=(40, 48, 48), drift_px=2.0, seed=2,
+                       empty=(), duplicate=None):
+    """3D XANES series in the reconstruction layout: one <name>_<n>_rec.h5
+    per energy in `folder` (/exchange/data (Z, Y, X) float32, zero outside
+    the reconstruction circle; energy in keV in
+    /measurement/instrument/monochromator/energy). Two spheres: A (edge
+    8333 eV) and B (edge 8345 eV) on a textured matrix, a known 3D drift
+    per energy (last volume = reference).
+    `empty`: indices written as allocated-but-empty files (an unfinished
+    reconstruction). `duplicate`: index i whose energy is measured again
+    by an extra, later file (scan number n_e) — that one is the good one."""
+    import os
+    rng = np.random.default_rng(seed)
+    energies = np.linspace(8310, 8370, n_e)
+    nz, ny, nx = shape
+    zz, yy, xx = np.mgrid[0:nz, 0:ny, 0:nx]
+    r = min(ny, nx) * 0.16
+    sph_a = ((zz - nz / 2) ** 2 + (yy - ny / 2) ** 2 + (xx - nx * 0.3) ** 2) < r ** 2
+    sph_b = ((zz - nz / 2) ** 2 + (yy - ny / 2) ** 2 + (xx - nx * 0.7) ** 2) < r ** 2
+    circle = ((yy - ny / 2 + 0.5) ** 2 + (xx - nx / 2 + 0.5) ** 2) < (min(ny, nx) / 2 - 0.5) ** 2
+    texture = ndimage.gaussian_filter(rng.random(shape), 2) * 0.6
+    drifts = rng.uniform(-drift_px, drift_px, size=(n_e, 3))
+    drifts[n_e - 1] = 0.0
+    os.makedirs(folder, exist_ok=True)
+
+    def vol(e, d):
+        v = (0.2 + texture + sph_a * (0.5 + 0.8 * edge(e, 8333))
+             + sph_b * (0.4 + 0.8 * edge(e, 8345)))
+        v = ndimage.shift(v, d, order=1, mode="nearest")
+        v = v + 0.01 * rng.standard_normal(shape)
+        return np.where(circle, v, 0.0).astype(np.float32) * 1e-3   # tiny, like tomocupy
+
+    def write(num, e, data):
+        p = os.path.join(folder, f"synth_{num:03d}_rec.h5")
+        with h5py.File(p, "w") as f:
+            if data is None:
+                f.create_dataset("exchange/data", shape=shape, dtype="f4")   # never written
+            else:
+                f["exchange/data"] = data
+            f["measurement/instrument/monochromator/energy"] = np.array([e / 1000.0])
+        return p
+
+    for i, e in enumerate(energies):
+        if i in empty:
+            write(i, e, None)
+        elif i == duplicate:
+            write(i, e, np.zeros(shape, np.float32) + 5e-3)     # bad first try
+        else:
+            write(i, e, vol(e, drifts[i]))
+    if duplicate is not None:
+        write(n_e, energies[duplicate], vol(energies[duplicate], drifts[duplicate]))
+    return energies, drifts, sph_a, sph_b, circle

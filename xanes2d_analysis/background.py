@@ -1,4 +1,5 @@
-"""Sample / background segmentation and per-energy background removal.
+"""Sample / background segmentation and per-energy background removal, for
+images (2D) and volumes (3D): every function works in both.
 
 The sample is found in the mean of the post-edge images (highest contrast:
 the element absorbs most above its edge). Background removal subtracts, at
@@ -17,14 +18,22 @@ from scipy import ndimage
 
 
 def contrast_image(e: np.ndarray, stack: np.ndarray, post: Sequence[float]) -> np.ndarray:
-    """Mean of the images whose energy lies in the post-edge range (the last
-    20% of the energies if the range holds none)."""
+    """Mean of the images (volumes) whose energy lies in the post-edge range
+    (the last 20% of the energies if the range holds none). NaN where no
+    frame has a value."""
     m = (e >= post[0]) & (e <= post[1])
     if not m.any():
         m = np.zeros(len(e), bool)
         m[-max(1, len(e) // 5):] = True
-    with np.errstate(invalid="ignore"):
-        return np.nanmean(stack[m], axis=0)
+    total = np.zeros(stack.shape[1:], np.float64)
+    count = np.zeros(stack.shape[1:], np.int32)
+    for i in np.flatnonzero(m):                    # frame by frame: volumes are big
+        f = stack[i]
+        ok = np.isfinite(f)
+        total[ok] += f[ok]
+        count += ok
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(count > 0, total / count, np.nan).astype(np.float32)
 
 
 def otsu_threshold(img: np.ndarray, bins: int = 256) -> float:
@@ -79,9 +88,14 @@ def background_pixels(mask: np.ndarray, margin: int = 3) -> np.ndarray:
 
 
 def background_levels(stack: np.ndarray, bg: np.ndarray) -> np.ndarray:
-    """Median of every image over the background pixels (N,). NaN if there
-    is no background."""
+    """Median of every image (volume) over the background pixels (N,). NaN
+    if there is no background."""
     if not bg.any():
         return np.full(stack.shape[0], np.nan)
+    out = np.empty(stack.shape[0])
     with np.errstate(invalid="ignore"):
-        return np.nanmedian(stack[:, bg], axis=1)
+        for i in range(stack.shape[0]):
+            v = stack[i][bg]
+            v = v[np.isfinite(v)]
+            out[i] = np.median(v) if v.size else np.nan
+    return out

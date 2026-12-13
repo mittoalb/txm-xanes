@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Optional, Sequence, Tuple
 
 import numpy as np
@@ -89,8 +90,11 @@ def _line_fit_all(e: np.ndarray, y: np.ndarray, rng) -> Optional[np.ndarray]:
 
 
 def edge_maps(e: np.ndarray, stack: np.ndarray, pre: Sequence[float],
-              post: Sequence[float]) -> Tuple[np.ndarray, np.ndarray]:
-    """Per-pixel edge step and edge energy for a (N, H, W) absorption stack.
+              post: Sequence[float], progress=None, stop=None,
+              block: int = 1 << 20, offset: Optional[np.ndarray] = None
+              ) -> Tuple[np.ndarray, np.ndarray]:
+    """Per-pixel (voxel) edge step and edge energy for a (N, H, W) or
+    (N, Z, Y, X) absorption stack.
 
     Every pixel's spectrum is normalised like `normalize` (pre-edge line
     subtracted, divided by the step between the post- and pre-edge lines,
@@ -98,36 +102,86 @@ def edge_maps(e: np.ndarray, stack: np.ndarray, pre: Sequence[float],
     is where the normalised spectrum (3-point smoothed along energy) first
     crosses 0.5 between the end of the pre-edge range and the start of the
     post-edge range, linearly interpolated. Pixels without a crossing get
-    NaN. Returns (step (H, W), edge energy (H, W) in eV)."""
+    NaN. Returns (step, edge energy in eV), each shaped like one frame.
+    Works through `block` pixels at a time (volumes do not fit in memory
+    as float64). `offset` (N,), if given, is subtracted from every frame
+    first (per-energy background level) without copying the stack."""
     e = np.asarray(e, float)
-    n, h, w = stack.shape
-    y = stack.reshape(n, -1).astype(np.float64)
-    c_pre, c_post = _line_fit_all(e, y, pre), _line_fit_all(e, y, post)
-    if c_pre is None or c_post is None:
-        nan = np.full((h, w), np.nan)
-        return nan, nan
+    n = stack.shape[0]
+    fshape = stack.shape[1:]
+    y_all = stack.reshape(n, -1)
+    npx = y_all.shape[1]
+    step = np.full(npx, np.nan, np.float32)
+    e_half = np.full(npx, np.nan, np.float32)
+    mpre = (e >= pre[0]) & (e <= pre[1])
+    mpost = (e >= post[0]) & (e <= post[1])
+    if mpre.sum() < 2 or mpost.sum() < 2:
+        return step.reshape(fshape), e_half.reshape(fshape)
     e_mid = 0.5 * (pre[1] + post[0])
-    step = (c_post[0] + c_post[1] * e_mid) - (c_pre[0] + c_pre[1] * e_mid)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        norm = (y - (c_pre[0] + c_pre[1] * e[:, None])) / step
-    if n >= 3:                                     # light smoothing along energy
-        sm = norm.copy()
-        sm[1:-1] = (norm[:-2] + norm[1:-1] + norm[2:]) / 3.0
-        norm = sm
     win = np.where((e >= pre[1]) & (e <= post[0]))[0]
-    e_half = np.full(h * w, np.nan)
-    if len(win) >= 2:
-        lo, hi = win[0], win[-1]
-        seg = norm[lo:hi + 1]
-        above = seg >= 0.5
-        has = above.any(axis=0) & ~above[0]        # starts below, crosses later
-        i = np.argmax(above, axis=0)               # first index at/above 0.5
-        cols = np.where(has)[0]
-        i1 = i[cols]
-        i0 = i1 - 1
-        y0, y1 = seg[i0, cols], seg[i1, cols]
-        ee = e[lo:hi + 1]
+    nblk = (npx + block - 1) // block
+    for k, a in enumerate(range(0, npx, block)):
+        if stop and stop():
+            raise InterruptedError
+        y = np.asarray(y_all[:, a:a + block], dtype=np.float64)
+        if offset is not None:
+            y = y - np.asarray(offset, float)[:, None]
+        c_pre, c_post = _line_fit_all(e, y, pre), _line_fit_all(e, y, post)
+        st = (c_post[0] + c_post[1] * e_mid) - (c_pre[0] + c_pre[1] * e_mid)
+        st[~np.isfinite(y).any(axis=0)] = np.nan
         with np.errstate(divide="ignore", invalid="ignore"):
-            frac = np.clip((0.5 - y0) / (y1 - y0), 0, 1)
-        e_half[cols] = ee[i0] + frac * (ee[i1] - ee[i0])
-    return step.reshape(h, w), e_half.reshape(h, w)
+            norm = (y - (c_pre[0] + c_pre[1] * e[:, None])) / st
+        if n >= 3:                                     # light smoothing along energy
+            sm = norm.copy()
+            with np.errstate(invalid="ignore"):
+                sm[1:-1] = (norm[:-2] + norm[1:-1] + norm[2:]) / 3.0
+            norm = sm
+        step[a:a + block] = st
+        if len(win) >= 2:
+            lo, hi = win[0], win[-1]
+            seg = norm[lo:hi + 1]
+            above = seg >= 0.5
+            has = above.any(axis=0) & ~above[0]        # starts below, crosses later
+            i = np.argmax(above, axis=0)               # first index at/above 0.5
+            cols = np.where(has)[0]
+            i1 = i[cols]
+            i0 = i1 - 1
+            y0, y1 = seg[i0, cols], seg[i1, cols]
+            ee = e[lo:hi + 1]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                frac = np.clip((0.5 - y0) / (y1 - y0), 0, 1)
+            e_half[a + cols] = ee[i0] + frac * (ee[i1] - ee[i0])
+        if progress:
+            progress(k + 1, nblk)
+    return step.reshape(fshape), e_half.reshape(fshape)
+
+
+def save_maps(path: str, step: np.ndarray, e_half: np.ndarray, pre, post,
+              mask_frac: float = 0.0, attrs: Optional[dict] = None) -> None:
+    """Edge-step and edge-energy maps (2D or 3D) to HDF5 (/maps/edge_step,
+    /maps/edge_energy, and /maps/edge_energy_masked where the step is below
+    mask_frac × its 99th percentile), or to TIFF (two files: *_step.tif,
+    *_edge_energy.tif; needs tifffile) when `path` ends in .tif/.tiff."""
+    ref = np.nanpercentile(step, 99) if np.isfinite(step).any() else 0.0
+    masked = np.where(step >= ref * mask_frac, e_half, np.nan).astype(np.float32)
+    if path.lower().endswith((".tif", ".tiff")):
+        import tifffile
+        base = os.path.splitext(path)[0]
+        tifffile.imwrite(base + "_step.tif", step.astype(np.float32))
+        tifffile.imwrite(base + "_edge_energy.tif", masked if mask_frac > 0 else e_half.astype(np.float32))
+        return
+    import h5py
+    with h5py.File(path, "w") as f:
+        for name, arr, what in (("edge_step", step, "edge step (normalisation step)"),
+                                ("edge_energy", e_half, "energy (eV) where the normalised "
+                                 "spectrum crosses 0.5"),
+                                ("edge_energy_masked", masked, f"edge_energy where step >= "
+                                 f"{mask_frac:g} × 99th percentile of step")):
+            ds = f.create_dataset(f"maps/{name}", data=np.asarray(arr, np.float32),
+                                  chunks=(1,) + arr.shape[1:] if arr.ndim == 3 else None,
+                                  compression="gzip", compression_opts=3)
+            ds.attrs["content"] = what
+        f["maps"].attrs["pre_edge_eV"] = np.asarray(pre, float)
+        f["maps"].attrs["post_edge_eV"] = np.asarray(post, float)
+        for k, v in (attrs or {}).items():
+            f["maps"].attrs[k] = v

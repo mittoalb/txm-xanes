@@ -7,8 +7,13 @@ User Guide (https://github.com/mittoalb/32id-gui-docs); edit them here and
 copy them over with `tools/sync_docs.sh`.
 
 Analysis of XANES 2D scans from the 32-ID TXM (files written by the XANES 2D
-GUI and by pystream's DataMap).
+GUI and by pystream's DataMap), and of **3D XANES** series: one reconstructed
+volume per energy (tomocupy `*_rec.h5`), see "3D XANES" below.
 
+0. **Datasets** table (like tomogui): pick the experiment's data folder; it
+   lists the XANES 2D files, the 3D XANES series (with how many scans are
+   reconstructed in `<folder>_rec`) and saved aligned stacks. Double-click
+   a row to start the 2D or 3D analysis.
 1. **Open** a XANES 2D HDF5 file. Every image is turned into absorption,
    −ln(I/I0), using its own reference image (also when references were
    taken only every N energies). Optional 2×/4× binning and dark level.
@@ -34,11 +39,28 @@ GUI and by pystream's DataMap).
 9. **Export** spectra to CSV (with ROI definitions, registration and
    normalization settings in the header) and the aligned stack to HDF5.
 
+## 3D XANES
+
+Open any `<sample>_<n>_rec.h5` of a series: all volumes of the series are
+found and sorted by energy (energy from the reconstruction's
+`/measurement/instrument/monochromator/energy`); unwritten reconstructions,
+mismatched sizes and repeated energies are left out and listed. Volumes are
+~100 GB, so a dialog with XY / XZ previews sets the **crop and binning**, and
+shows the memory and reading time; files are read in parallel (4 at once by
+default). Then everything above works in 3D on the plane shown (XY, XZ or YZ
+slice): 3D registration (dz, dy, dx), volume segmentation and background,
+voxel (N×N×N) and slab-region spectra, edge maps of the slice, and
+**Save maps…** for the whole volume (HDF5 or TIFF). **Save aligned stack…**
+writes the loaded volumes to one file that reopens in seconds. User guide:
+page "3D XANES".
+
 ## Install and run
 
 ```bash
 pip install .
 xanes2d-analysis                       # or: xanes2d-analysis scan_001.h5 --bin 2
+xanes2d-analysis /data2/32ID/2026-11-experiment     # Datasets table on that folder
+xanes2d-analysis /data/exp_rec/sample_095_rec.h5    # a 3D XANES series
 python -m xanes2d_analysis scan_001.h5
 ```
 

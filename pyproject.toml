@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xanes2d-analysis"
-version = "0.1.0"
-description = "XANES 2D analysis: image registration and point / region spectra for TXM XANES 2D scans"
+version = "0.2.0"
+description = "XANES analysis for TXM XANES 2D scans and 3D XANES volume series: registration, spectra, edge maps"
 readme = "README.md"
 requires-python = ">=3.8"
 dependencies = ["numpy", "scipy", "h5py", "PyQt5", "pyqtgraph>=0.12"]

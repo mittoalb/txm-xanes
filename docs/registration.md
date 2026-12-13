@@ -23,6 +23,7 @@ material, and maps are blurred at edges.
    | **Compare** | **Each image to the reference** (default), or **Each image to its neighbour (chained)** — see below. |
    | **Noise filter** | How strongly pixel noise is ignored (default 1.5 px; higher for noisy images, 0 = off). |
    | **Sub-pixel factor** | Precision: 1/this value of a pixel (default 20 → 0.05 px). |
+   | **Multi-scale**, levels | Coarse-to-fine search (default on, levels **auto**) — faster on big images and volumes, see below. |
    | **Only inside the registration region** | Use only the dashed box (see below). |
 
 3. **Compute shifts**. A plot shows the shift found for every energy:
@@ -94,5 +95,15 @@ For each image:
    (upsampled DFT, Guizar-Sicairos et al. 2008), giving the shift to
    1/20 pixel;
 5. on **Apply**, each image is shifted with linear interpolation.
+
+**Multi-scale** (default): the images are halved in size several times
+(a pyramid, the coarsest about 48 px on its shortest side). Steps 1–3 find
+the shift on the coarsest level only; each finer level then just refines
+the doubled estimate within 3 px, on a window of at most 256 px (128 voxels
+in 3D) around the centre, shifted by the estimate. The expensive
+full-resolution comparison covers only that window, so large images and
+volumes register faster, and the coarse search, on averaged pixels, is
+harder to fool with noise. Step 4 runs on the finest level. Untick it to
+compare full images at full resolution, as before.
 
 Shifts are translations only (no rotation or magnification change).

@@ -1,4 +1,5 @@
-"""XANES 2D analysis: open XANES 2D scans, register the images, and extract,
-normalise, compare and export spectra from points and regions."""
+"""XANES analysis: open XANES 2D scans or 3D XANES series of reconstructed
+volumes, register them, and extract, normalise, compare and export spectra
+and edge maps from points and regions."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
