@@ -6,11 +6,16 @@ txm-xanes is a separate program. Start it from a terminal in the
 environment where it is installed:
 
 ```bash
-txm-xanes                          # then Open…
+conda activate zview               # at 32-ID: where txm-xanes is installed
+txm-xanes                          # Datasets table on the last folder, or Open…
+txm-xanes /data2/32ID/2026-11-…    # Datasets table on that folder
 txm-xanes my_scan_001.h5 --bin 2   # open a file straight away
 ```
 
-It is installed with `pip install .` in the `txm-xanes` folder.
+At 32-ID it is installed in the `zview` conda environment, linked to
+`~/Software/xanes2d-analysis` (editable install: `git pull` there updates
+it). Elsewhere install it with `pip install .` in the `txm-xanes` folder.
+The old command name `xanes2d-analysis` still works.
 
 ## Which files it opens
 

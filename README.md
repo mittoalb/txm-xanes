@@ -80,8 +80,18 @@ page "3D XANES".
 
 ## Install and run
 
+**At 32-ID** it is installed in the `zview` conda environment (editable
+install of `~/Software/xanes2d-analysis`, so a `git pull` there updates it):
+
 ```bash
-pip install .
+conda activate zview
+txm-xanes                       # opens the Datasets table on the last folder
+```
+
+Elsewhere:
+
+```bash
+pip install .                   # or pip install -e . to follow the checkout
 txm-xanes                       # or: txm-xanes scan_001.h5 --bin 2
 txm-xanes /data2/32ID/2026-11-experiment     # Datasets table on that folder
 txm-xanes /data/exp_rec/sample_095_rec.h5    # a 3D XANES series

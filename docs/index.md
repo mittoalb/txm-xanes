@@ -27,7 +27,7 @@ reference from the library (right). Synthetic demonstration data.
 
 ## Quick start
 
-1. Start it: `txm-xanes`, `txm-xanes /data/my_experiment` or
+1. Start it (at 32-ID first `conda activate zview`): `txm-xanes`, `txm-xanes /data/my_experiment` or
    `txm-xanes my_scan_001.h5`.
 2. In the **Datasets** table ({doc}`datasets`) pick the experiment folder
    and double-click a dataset — or **Open…** a file. Keep **Binning** at 2
