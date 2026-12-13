@@ -61,4 +61,4 @@ background subtracted and hidden if those boxes are ticked
   `energy_offset`, `energy_calibration` (3D: also `crop`).
 - **TIFF** (choose it in the file dialog): two files, `<name>_step.tif`
   and `<name>_edge_energy.tif` (masked when **Mask step** is above 0).
-  Needs the `tifffile` package.
+  Uses the `tifffile` package (installed with txm-xanes).

@@ -1995,11 +1995,12 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self.img.setImage(frame, autoLevels=False)
         self.e_lbl.setText(f"{self.scan.energy[i]:.2f} eV  ({i + 1}/{self.scan.n})")
-        self.e_lbl.setToolTip(f"recorded {self.scan.recorded_energy[i]:.2f} eV, calibrated "
-                              f"− {self.scan.energy_offset:.2f} eV" if self.scan.energy_offset
-                              else "energy as recorded (no calibration)")
-        self.e_lbl.setToolTip(os.path.basename(self.scan.info["files"][i])
-                              if "files" in self.scan.info else "")
+        tip = (f"recorded {self.scan.recorded_energy[i]:.2f} eV, calibrated "
+               f"− {self.scan.energy_offset:.2f} eV" if self.scan.energy_offset
+               else "energy as recorded (no calibration)")
+        if "files" in self.scan.info:
+            tip += "\n" + os.path.basename(self.scan.info["files"][i])
+        self.e_lbl.setToolTip(tip)
         self.e_line.show()
         self.e_line.setValue(self.scan.energy[i])
 

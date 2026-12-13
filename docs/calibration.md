@@ -93,7 +93,8 @@ data. Synthetic data, real foil scan.
   start from the recorded energies.
 
 Changing the calibration keeps the pre- and post-edge ranges on the same
-energy points.
+energy points. Hovering over the energy label under the image shows the
+recorded energy of the frame too.
 
 What is recorded where:
 
