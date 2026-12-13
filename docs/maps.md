@@ -20,7 +20,9 @@ In the drop-down below the image choose:
 - **Edge energy map**: each pixel coloured by the energy where its
   spectrum reaches half of its edge step. Shifts of this energy usually
   follow oxidation state or phase (for most transition metals, a higher
-  edge energy means more oxidised).
+  edge energy means more oxidised). The energies are the recorded ones:
+  subtract the foil offset before comparing with literature values (see
+  {doc}`calibration`). Differences between pixels are not affected.
 - **Edge step map**: the size of the edge jump, which shows where the
   element is and how much of it.
 

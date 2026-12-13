@@ -70,7 +70,8 @@ its shifts:
    for each energy, the shift in **full-resolution pixels**, plus the
    source scan in its header.
 2. Open another scan and click **Load shifts…** with that file. The
-   shifts are matched to this scan's energies (interpolated when the
+   shifts are matched to this scan's energies — the recorded ones, so the
+   energy calibration does not matter here — (interpolated when the
    energy points differ) and converted to the **Binning** you loaded
    with, so a file saved at binning 2 works at binning 1 or 4.
 3. The usual shift plot appears; **Apply** or **Discard**.

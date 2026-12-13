@@ -13,6 +13,9 @@ see {doc}`xanes3d` — and turns them into spectra and maps:
 5. you **compare** with reference spectra of standards and **export** the
    results.
 
+The energies in the files are the recorded monochromator energies, about
+30 eV too high at 32-ID. See {doc}`calibration` for the correction.
+
 ```{figure} images/main_window.png
 :alt: The txm-xanes window with an image, two spectra and a reference
 :width: 100%
@@ -48,6 +51,7 @@ sam3
 spectra
 maps
 references
+calibration
 export
 xanes3d
 troubleshooting

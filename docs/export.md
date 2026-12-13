@@ -18,14 +18,17 @@ source file, binning and dark level, whether the flat-field correction
 was on, the registration shifts for every energy, the normalization
 ranges, how the sample was found and whether the background was
 subtracted, the position and size of every region or point, and the
-reference and its energy shift. The file opens in any spreadsheet,
+reference and its energy shift, and the energy calibration (see
+{doc}`calibration`). The energy column is calibrated unless the header
+says *as recorded*. The file opens in any spreadsheet,
 Athena/Larch or Python.
 
 ## Save shifts…
 
 Saves the registration shifts for reuse on other scans; see
 [Reusing shifts on other scans](registration.md#reusing-shifts-on-other-scans). Columns:
-`energy_eV`, `dy_px`, `dx_px`, in full-resolution pixels.
+`energy_eV` (as recorded, not calibrated, so the file matches other
+scans), `dy_px`, `dx_px` (3D: also `dz_px`), in full-resolution pixels.
 
 ## Save aligned stack…
 
@@ -35,7 +38,7 @@ Saves the registered images to HDF5 (default `<scan>_aligned.h5`):
 |---|---|
 | `/exchange/data_od` | Flat-field corrected absorption −ln(I/I0), aligned |
 | `/exchange/data_raw` | Raw images (minus dark), with the same shifts |
-| `/exchange/energy` | Energies, eV |
+| `/exchange/energy` | Energies, eV, calibrated: attribute `energy_offset` = eV subtracted from the recorded energies (0 = as recorded) |
 | `/registration/shifts` | Shift of every image (rows, columns), in the binned pixels the stack was loaded with |
 
 The file also records the source file, binning and dark level. Use it to

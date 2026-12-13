@@ -30,6 +30,13 @@ collected and sorted by energy. The dialog lists the files that are left out:
 
 Full volumes are about 100 GB each, so you choose what to load:
 
+```{figure} images/open_3d_dialog.png
+:alt: Open 3D XANES series dialog
+:width: 90%
+
+Choosing the crop on the XY and XZ previews (synthetic series).
+```
+
 - **Crop**: drag the yellow boxes on the XY (top) and XZ (side) previews,
   or type the ranges. **XY preview at crop centre** re-reads the previews
   through the middle of your crop — use it to find the sample in z.
@@ -37,14 +44,34 @@ Full volumes are about 100 GB each, so you choose what to load:
 - **Files read at once**: volumes read in parallel. On the beamline NFS, 4
   is about 2.7× faster than 1.
 
+- **Invert sign**: multiplies the volumes by −1. Some reconstructions give
+  the sample *negative* values (it looks dark on a light background, and
+  becomes more negative above the edge). Absorption must be positive and
+  grow across the edge, otherwise edge steps come out negative and the
+  edge-energy map is meaningless. The dialog compares the lowest- and
+  highest-energy volumes and ticks it when the series is inverted
+  ("detected in this series"); the preview is shown with the sign that will
+  be loaded. In the 2026-11 data, the YuanS13 series are inverted, the
+  YuanS6/S7 series are not.
+
 The dialog shows the memory the loaded volumes will take and a rough reading
-time. Zeros (outside the reconstruction circle) become "no data".
+time. Zeros (outside the reconstruction circle) become "no data". The energy
+calibration is applied as for 2D scans ({doc}`calibration`).
 
 **Save aligned stack…** after registration writes the loaded (cropped,
 binned, aligned) volumes to one HDF5 file that opens again in seconds:
 read the big files once.
 
 ## Looking at the volume
+
+```{figure} images/window_3d.png
+:alt: 3D XANES series in the main window
+:width: 100%
+
+A synthetic 3D series after registration and background removal: the
+edge-energy map of one XY slice, an ellipse region through 5 slices and
+its spectrum with a Ni foil reference. Energies calibrated with the Ni foil.
+```
 
 A row under the energy slider chooses the plane shown — **XY (z slice)**,
 **XZ (y slice)** or **YZ (x slice)** — and the slice. The label gives the

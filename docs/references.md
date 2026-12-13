@@ -47,9 +47,12 @@ GUI `Calibrated/` curves).
 The reference is drawn as a white dashed line and its name appears in the
 **Reference spectrum** box.
 
-- **Energy shift**: moves the reference in energy. Energy calibration
-  differs between beamlines by a few eV; set the shift so a standard you
-  measured yourself (ideally a metal foil) lines up with the library one.
+- **Energy shift**: moves the reference in energy. The energies of your
+  scan are the recorded ones, about 30 eV too high at 32-ID (see
+  {doc}`calibration`). To compare with a library spectrum, set the shift to
+  the foil offset of the element, e.g. **+32** eV for Ni (the reference
+  moves up onto your uncorrected energies). Fine-tune with a standard you
+  measured yourself.
 - Tick **Normalize (edge step)** so both are normalised the same way.
 - **R-factor** (below the Spectra list): Σ(spectrum − reference)² /
   Σ spectrum² for the selected spectrum, over the energies both cover.

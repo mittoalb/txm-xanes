@@ -4,6 +4,14 @@ The **Datasets** panel, on the left of the window, lists what is in an
 experiment's data folder, like tomogui's file table. Opening a row starts
 the 2D or 3D workflow, depending on what it is.
 
+```{figure} images/datasets_panel.png
+:alt: The Datasets panel
+:width: 50%
+
+A (synthetic) experiment folder: a 3D XANES series with part of its scans
+reconstructed (orange) and two XANES 2D files (green).
+```
+
 ## Folders
 
 - **Data Folder**: the experiment folder (e.g. `/data2/32ID/2026-11-…`).

@@ -23,3 +23,6 @@ xanes2d-refs = "txm_xanes.refs:main"
 
 [tool.setuptools]
 packages = ["txm_xanes"]
+
+[tool.setuptools.package-data]
+txm_xanes = ["foils/*.txt"]

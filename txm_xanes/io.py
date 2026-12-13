@@ -35,7 +35,8 @@ import numpy as np
 @dataclass
 class Scan:
     path: str
-    energy: np.ndarray            # (N,) eV, increasing
+    energy: np.ndarray            # (N,) eV, increasing — calibrated if
+                                  # energy_offset ≠ 0 (see set_energy_offset)
     od: np.ndarray                # (N, H, W) or (N, Z, Y, X) float32 absorption.
                                   # 2D: flat-field corrected -ln(I/I0), each
                                   # image ÷ its own reference (computed BEFORE
@@ -47,6 +48,19 @@ class Scan:
     shifts: Optional[np.ndarray] = None    # (N, ndim) applied by registration
                                            # (dy, dx) or (dz, dy, dx), binned px
     info: dict = field(default_factory=dict)
+    energy_offset: float = 0.0    # eV subtracted from the recorded energies
+                                  # (foil calibration, see calibration.py)
+
+    @property
+    def recorded_energy(self) -> np.ndarray:
+        """Energies as recorded in the data files (mono set points)."""
+        return self.energy + self.energy_offset
+
+    def set_energy_offset(self, offset: float) -> None:
+        """energy = recorded energy − offset (0 = as recorded)."""
+        rec = self.recorded_energy
+        self.energy_offset = float(offset)
+        self.energy = rec - self.energy_offset
 
     @property
     def n(self) -> int:
@@ -159,6 +173,10 @@ def save_aligned(scan: Scan, path: str) -> None:
             f["exchange/data_raw"].attrs["content"] = "raw intensity I (minus dark), not flat-field corrected"
         f["exchange/energy"] = scan.energy
         f["exchange/energy"].attrs["units"] = "eV"
+        # energy = recorded − energy_offset: kept so the file is not
+        # calibrated a second time when opened again
+        f["exchange/energy"].attrs["energy_offset"] = scan.energy_offset
+        f["exchange/energy"].attrs["calibration"] = scan.info.get("calibration", "")
         if scan.shifts is not None:
             f["registration/shifts"] = scan.shifts
             f["registration/shifts"].attrs["columns"] = \
@@ -168,6 +186,8 @@ def save_aligned(scan: Scan, path: str) -> None:
         f.attrs["dark"] = scan.dark
         if "crop" in scan.info:
             f.attrs["crop"] = np.asarray(scan.info["crop"])
+        if scan.info.get("inverted"):
+            f["exchange/data_od"].attrs["sign"] = "multiplied by -1 at load (reconstruction was negative)"
         f.attrs["content"] = ("XANES 3D volumes" if scan.is3d else "XANES 2D stacks") + \
             " aligned by txm-xanes"
 
@@ -186,13 +206,19 @@ def load_aligned(path: str, progress=None, stop=None) -> Scan:
                 progress(i + 1, n)
         raw = f["exchange/data_raw"][:] if "exchange/data_raw" in f else None
         energy = np.asarray(f["exchange/energy"][:], float)
+        ea = f["exchange/energy"].attrs
         shifts = f["registration/shifts"][:] if "registration/shifts" in f else None
         info = {"aligned_file": True, "source": str(f.attrs.get("source", ""))}
+        if "energy_offset" in ea:       # written by a version that knows calibration
+            info["energy_offset_saved"] = float(ea["energy_offset"])
+            if ea.get("calibration", ""):
+                info["calibration"] = str(ea["calibration"])
         if "crop" in f.attrs:
             info["crop"] = tuple(int(v) for v in f.attrs["crop"])
         return Scan(path=path, energy=energy, od=od, raw=raw,
                     binning=int(f.attrs.get("binning", 1)), dark=float(f.attrs.get("dark", 0.0)),
-                    shifts=shifts, info=info)
+                    shifts=shifts, info=info,
+                    energy_offset=info.get("energy_offset_saved", 0.0))
 
 
 def file_kind(path: str) -> str:
@@ -405,13 +431,14 @@ def load_volume_series(vols: Sequence[Volume], crop: Optional[Sequence[int]] = N
                        binning: int = 1,
                        progress: Optional[Callable[[int, int], None]] = None,
                        stop: Optional[Callable[[], bool]] = None,
-                       workers: int = READ_WORKERS) -> Scan:
+                       workers: int = READ_WORKERS, invert: bool = False) -> Scan:
     """A 3D XANES scan from reconstructed volumes (see scan_series): od is
     (N, Z, Y, X) float32. `crop` (z0, z1, y0, y1, x0, x1) in full-resolution
     voxels (default: everything). `workers` volumes are read at the same
     time, in separate processes. Volumes that are all zero / NaN inside the
     crop (a reconstruction that stopped early) are left out and listed in
-    info['skipped']."""
+    info['skipped']. `invert`: multiply by −1, for reconstructions where
+    the sample comes out negative (see sign_looks_inverted)."""
     if not vols:
         raise ValueError("no volumes to load")
     shape = vols[0].shape
@@ -450,14 +477,50 @@ def load_volume_series(vols: Sequence[Volume], crop: Optional[Sequence[int]] = N
     keep = [v for v, g in zip(vols, good) if g]
     if not good.all():
         od = od[good]
+    if invert:
+        for i in range(len(od)):                  # in place, frame by frame
+            np.negative(od[i], out=od[i])
     first = keep[0].path
     m = _REC_RE.match(os.path.basename(first))
     name = m.group("prefix") if m else os.path.splitext(os.path.basename(first))[0]
     info = {"crop": crop, "files": [v.path for v in keep], "skipped": skipped,
-            "full_shape": shape, "series": name}
+            "full_shape": shape, "series": name, "inverted": bool(invert)}
     return Scan(path=os.path.join(os.path.dirname(first), name + "_3d.h5"),
                 energy=np.array([v.energy for v in keep]), od=od, raw=None,
                 binning=binning, info=info)
+
+
+def sign_looks_inverted(high, low=None) -> bool:
+    """True if a reconstruction series should be multiplied by −1 to be
+    absorption (some tomocupy settings give the sample negative values).
+
+    `high`, `low`: arrays (or lists of arrays, e.g. the XY and XZ previews)
+    of the highest- and lowest-energy volume. Across the edge an absorber's
+    signal grows, so the strongest 1 % of voxels of `high` must have
+    increased in absolute value: if they are negative *and* got more
+    negative, the sign is inverted. Without `low`, or if the edge changes
+    them by less than 10 %, it falls back to the shape of the histogram
+    (the strongest values clearly — 2× — on the negative side)."""
+    def flat(x):
+        xs = x if isinstance(x, (list, tuple)) else [x]
+        return np.concatenate([np.asarray(a, np.float32).ravel() for a in xs])
+    hi = flat(high)
+    if low is not None:
+        lo = flat(low)
+        if lo.shape == hi.shape:
+            ok = np.isfinite(hi) & np.isfinite(lo)
+            if ok.sum() >= 100:
+                h, l_ = hi[ok], lo[ok]
+                sel = np.abs(h) >= np.percentile(np.abs(h), 99)
+                val, change = np.median(h[sel]), np.median(h[sel] - l_[sel])
+                if abs(change) >= 0.1 * abs(val) and np.sign(change) == np.sign(val):
+                    return bool(val < 0)
+    v = hi[np.isfinite(hi)]
+    if v.size < 100:
+        return False
+    lo_p, hi_p = np.percentile(v, [0.2, 99.8])
+    med = np.median(v)
+    return bool((med - lo_p) > 2.0 * (hi_p - med))
 
 
 def read_estimate(shape: Sequence[int], crop: Sequence[int], n: int, binning: int,

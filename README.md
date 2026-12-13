@@ -45,6 +45,24 @@ volume per energy (tomocupy `*_rec.h5`), see "3D XANES" below.
 9. **Export** spectra to CSV (with ROI definitions, registration and
    normalization settings in the header) and the aligned stack to HDF5.
 
+## Energy calibration
+
+The energies in the files are the recorded monochromator energies, about
+30 eV too high at 32-ID (Ni K edge at ~8365 eV). `txm_xanes.calibration`
+gets the offset from the XANES GUI foil scans (`Calibrated/`), using the
+foil of the measured element taken before the dataset:
+
+```python
+from txm_xanes import calibration
+cal = calibration.auto(8300, 8400)     # recorded range in eV
+print(cal.describe())                  # recorded energy − 32.25 eV: Ni foil ...
+```
+
+The foil scans are also shipped in `txm_xanes/foils/`, so this works away
+from the beamline. After each cycle's calibration run
+`python tools/update_foils.py` and commit the new files. See the user guide
+page *Energy calibration*.
+
 ## 3D XANES
 
 Open any `<sample>_<n>_rec.h5` of a series: all volumes of the series are

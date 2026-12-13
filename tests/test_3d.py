@@ -167,3 +167,15 @@ def test_multiscale_and_single_scale_agree_on_series(series):
     a = registration.register_stack(s.od, s.n - 1, multiscale=False)
     b = registration.register_stack(s.od, s.n - 1, multiscale=True, levels=2, window=24)
     assert np.abs(a + drifts[keep]).max() < 0.4 and np.abs(b + drifts[keep]).max() < 0.4
+
+
+def test_sign_detection_and_invert(tmp_path):
+    from synth import make_volume_series
+    make_volume_series(str(tmp_path), n_e=6, shape=(24, 40, 40))
+    vols, _ = io.scan_series(io.find_series(str(tmp_path / "synth_000_rec.h5")))
+    hi, lo = io.read_preview(vols[-1].path, 1), io.read_preview(vols[0].path, 1)
+    assert not io.sign_looks_inverted(list(hi), list(lo))
+    assert io.sign_looks_inverted([-a for a in hi], [-a for a in lo])
+    a = io.load_volume_series(vols, binning=1, workers=1)
+    b = io.load_volume_series(vols, binning=1, workers=1, invert=True)
+    assert b.info["inverted"] and np.allclose(a.od, -b.od, equal_nan=True)

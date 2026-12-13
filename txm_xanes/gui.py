@@ -19,7 +19,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from . import background as bgm
 from . import sam3_backend
-from . import catalog, io, refs, registration, spectra
+from . import calibration, catalog, io, refs, registration, spectra
 
 pg.setConfigOptions(imageAxisOrder="row-major", antialias=True)
 
@@ -641,6 +641,14 @@ class Volume3DDialog(QtWidgets.QDialog):
                               "and the XZ preview through the middle of the y range")
         self.zprev.clicked.connect(self._load_preview)
         g.addWidget(self.zprev, 2, 5, 1, 2)
+        self.invert = QtWidgets.QCheckBox("Invert sign (sample reconstructed negative)")
+        self.invert.setToolTip(
+            "Multiply the volumes by −1 while loading. Some reconstructions give the sample "
+            "negative values; absorption must be positive and grow across the edge.\n"
+            "Ticked automatically when the strongest voxels of the highest-energy volume are "
+            "negative and became more negative from the lowest energy.")
+        self.invert.toggled.connect(lambda _: self._show_preview())
+        g.addWidget(self.invert, 3, 0, 1, 5)
         g.setColumnStretch(4, 1)
         v.addLayout(g)
         self.est = QtWidgets.QLabel("")
@@ -653,18 +661,35 @@ class Volume3DDialog(QtWidgets.QDialog):
         v.addWidget(bb)
         self.roi_xy.sigRegionChangeFinished.connect(lambda _: self._roi_changed("xy"))
         self.roi_xz.sigRegionChangeFinished.connect(lambda _: self._roi_changed("xz"))
-        self._load_preview()
+        self._preview = None
+        self._load_preview(check_sign=True)
         self._estimate()
 
-    def _load_preview(self):
+    def _load_preview(self, check_sign=False):
         c = self.crop()
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
             xy, xz = io.read_preview(self.vols[-1].path, self.step, z=(c[0] + c[1]) // 2,
                                      y=(c[2] + c[3]) // 2)
+            if check_sign and len(self.vols) > 1:
+                low = io.read_preview(self.vols[0].path, self.step)
+                inv = io.sign_looks_inverted([xy, xz], list(low))
+                self.invert.blockSignals(True)
+                self.invert.setChecked(inv)
+                self.invert.blockSignals(False)
+                if inv:
+                    self.invert.setText("Invert sign (sample reconstructed negative) — "
+                                        "detected in this series")
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
-        for im, a in ((self.im_xy, xy), (self.im_xz, xz)):
+        self._preview = (xy, xz)
+        self._show_preview()
+
+    def _show_preview(self):
+        if self._preview is None:
+            return
+        sign = -1.0 if self.invert.isChecked() else 1.0
+        for im, a in ((self.im_xy, sign * self._preview[0]), (self.im_xz, sign * self._preview[1])):
             fin = a[np.isfinite(a)]
             lo, hi = np.percentile(fin, (1, 99)) if fin.size else (0, 1)
             im.setImage(np.nan_to_num(a, nan=lo), levels=(lo, hi), autoLevels=False)
@@ -721,7 +746,8 @@ class Volume3DDialog(QtWidgets.QDialog):
 
     def values(self):
         b = int(self.binning.currentText())
-        return self.vols, io.crop_for_binning(self.crop(), self.shape, b), b, self.workers.value()
+        return (self.vols, io.crop_for_binning(self.crop(), self.shape, b), b,
+                self.workers.value(), self.invert.isChecked())
 
 
 def _free_memory_gb() -> float:
@@ -733,6 +759,169 @@ def _free_memory_gb() -> float:
     except OSError:
         pass
     return float("inf")
+
+
+def scan_time(scan: io.Scan) -> float:
+    """When the data were taken (file time of the data, or of the first
+    volume of a 3D series; the source of an aligned stack)."""
+    for p in (scan.info.get("files") or [])[:1] + [scan.info.get("source"), scan.path]:
+        if p and os.path.exists(p):
+            return os.path.getmtime(p)
+    return time.time()
+
+
+def auto_calibrate_enabled() -> bool:
+    return _settings().value("calibration/auto", True, type=bool)
+
+
+class EnergyDialog(QtWidgets.QDialog):
+    """Energy calibration of the open scan: as recorded, from a foil scan of
+    the XANES GUI (Calibrate), or a manual offset. Shows the foil scan's
+    derivative with its detected and tabulated edge."""
+
+    def __init__(self, parent, scan: io.Scan):
+        super().__init__(parent)
+        self.setWindowTitle("Energy calibration")
+        self.resize(720, 560)
+        self.scan = scan
+        rec = scan.recorded_energy
+        self.t_scan = scan_time(scan)
+        lay = QtWidgets.QVBoxLayout(self)
+        intro = QtWidgets.QLabel(
+            f"Recorded energies {rec[0]:.1f}–{rec[-1]:.1f} eV (monochromator set points, "
+            f"data taken {time.strftime('%Y-%m-%d', time.localtime(self.t_scan))}). "
+            "Calibrated energy = recorded − offset, the offset being where a reference foil "
+            "has its edge in the recorded energies minus the tabulated edge.")
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+
+        self.r_none = QtWidgets.QRadioButton("As recorded (no correction)")
+        self.r_foil = QtWidgets.QRadioButton("From a foil scan")
+        self.r_man = QtWidgets.QRadioButton("Offset set by hand")
+        grid = QtWidgets.QGridLayout()
+        grid.addWidget(self.r_none, 0, 0, 1, 4)
+        grid.addWidget(self.r_foil, 1, 0)
+        self.el = QtWidgets.QComboBox()
+        self.el.addItems([f"{el} {calibration.EDGE_NAME[el]} ({e0:.0f} eV)"
+                          for el, e0 in sorted(calibration.EDGES.items(), key=lambda kv: kv[1])])
+        self._els = [el for el, _ in sorted(calibration.EDGES.items(), key=lambda kv: kv[1])]
+        grid.addWidget(self.el, 1, 1)
+        self.foil = QtWidgets.QComboBox()
+        self.foil.setMinimumWidth(300)
+        grid.addWidget(self.foil, 1, 2, 1, 2)
+        grid.addWidget(self.r_man, 2, 0)
+        self.man = QtWidgets.QDoubleSpinBox()
+        self.man.setRange(-200, 200)
+        self.man.setDecimals(2)
+        self.man.setSuffix(" eV")
+        grid.addWidget(self.man, 2, 1)
+        lay.addLayout(grid)
+
+        self.pw = pg.PlotWidget()
+        self.pw.setLabel("bottom", "recorded energy (eV)")
+        self.pw.setLabel("left", "d/dE of −ln(counts), foil scan")
+        self.pw.addLegend(offset=(-10, 10))
+        lay.addWidget(self.pw, 1)
+        self.result = QtWidgets.QLabel("")
+        self.result.setWordWrap(True)
+        lay.addWidget(self.result)
+        self.auto = QtWidgets.QCheckBox("Calibrate automatically when a dataset is opened "
+                                        "(foil of the element, scan in force at that date)")
+        self.auto.setChecked(auto_calibrate_enabled())
+        lay.addWidget(self.auto)
+        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+
+        self._cal: Optional[calibration.Calibration] = None
+        el = calibration.guess_element(rec[0], rec[-1]) or "Ni"
+        src = scan.info.get("calibration_source", "")
+        if scan.info.get("calibration_element"):
+            el = scan.info["calibration_element"]
+        self.el.setCurrentIndex(self._els.index(el))
+        self._fill_foils(prefer=src)
+        if scan.energy_offset == 0:
+            self.r_none.setChecked(True)
+        elif src and src != "manual":
+            self.r_foil.setChecked(True)
+        else:
+            self.r_man.setChecked(True)
+        self.man.setValue(scan.energy_offset)
+        for w in (self.r_none, self.r_foil, self.r_man):
+            w.toggled.connect(self._update)
+        self.el.currentIndexChanged.connect(lambda _: (self._fill_foils(), self._update()))
+        self.foil.currentIndexChanged.connect(lambda _: self._update())
+        self.man.valueChanged.connect(lambda _: self._update())
+        self._update()
+
+    def _fill_foils(self, prefer=""):
+        el = self._els[self.el.currentIndex()]
+        self._scans = calibration.foil_scans(el)
+        in_force = calibration.pick_foil_scan(self._scans, self.t_scan)
+        self.foil.blockSignals(True)
+        self.foil.clear()
+        sel = 0
+        for k, f in enumerate(self._scans):
+            self.foil.addItem(f.label + ("  ← in force for this scan" if f is in_force else ""))
+            if (prefer and os.path.realpath(f.path) == os.path.realpath(prefer)) or \
+                    (not prefer and f is in_force):
+                sel = k
+        if not self._scans:
+            self.foil.addItem(f"no {el} foil scan found")
+        self.foil.setCurrentIndex(sel)
+        self.foil.blockSignals(False)
+
+    def _update(self):
+        self.pw.clear()
+        self._cal = None
+        el = self._els[self.el.currentIndex()]
+        e0 = calibration.EDGES[el]
+        self.pw.addItem(pg.InfiniteLine(e0, pen=pg.mkPen("#aaaaaa", style=QtCore.Qt.DashLine),
+                                        label=f"tabulated {e0:.0f}", labelOpts={"position": 0.9}))
+        if self._scans and self.foil.currentIndex() < len(self._scans):
+            f = self._scans[self.foil.currentIndex()]
+            try:
+                e, c = calibration.read_foil(f.path)
+                g = np.arange(e[0], e[-1], 0.25)
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    mu = np.interp(g, e, -np.log(c))
+                from scipy.ndimage import gaussian_filter1d
+                d = np.gradient(gaussian_filter1d(mu, 4), g)
+                self.pw.plot(g, d, pen="#1f77b4", name=f.label)
+                self._cal = calibration.from_foil(f.path, el)
+                self.pw.addItem(pg.InfiniteLine(
+                    self._cal.recorded_edge, pen=pg.mkPen("#d62728"),
+                    label=f"foil edge {self._cal.recorded_edge:.1f}", labelOpts={"position": 0.75}))
+            except Exception as ex:      # unreadable file
+                self.result.setText(f"Cannot read {f.path}: {ex}")
+        rec = self.scan.recorded_energy
+        for x in (rec[0], rec[-1]):
+            self.pw.addItem(pg.InfiniteLine(x, pen=pg.mkPen("#2ca02c", style=QtCore.Qt.DotLine)))
+        foil = self.r_foil.isChecked()
+        self.el.setEnabled(foil)
+        self.foil.setEnabled(foil)
+        self.man.setEnabled(self.r_man.isChecked())
+        off, desc, _ = self.values()
+        if self.r_none.isChecked():
+            self.result.setText("Energies as recorded.")
+        elif foil and self._cal is None:
+            self.result.setText("No usable foil scan for this element.")
+        else:
+            self.result.setText(f"<b>Offset {off:+.2f} eV</b>: energies {rec[0] - off:.1f}–"
+                                f"{rec[-1] - off:.1f} eV. {desc}")
+
+    def values(self):
+        """(offset eV, description, source path / 'manual' / '')."""
+        if self.r_foil.isChecked() and self._cal is not None:
+            return self._cal.offset, self._cal.describe(), self._cal.source
+        if self.r_man.isChecked():
+            c = calibration.Calibration(self.man.value(), source="manual")
+            return c.offset, c.describe(), "manual"
+        return 0.0, "", ""
+
+    def element(self) -> str:
+        return self._els[self.el.currentIndex()] if self.r_foil.isChecked() else ""
 
 
 STATE_COLORS = {"ready": "#2ca02c", "partial": "#ff7f0e", "missing": "#d62728", "other": "#888888"}
@@ -1021,6 +1210,13 @@ class MainWindow(QtWidgets.QMainWindow):
                              "references. XANES 2D files contain no dark images.")
         tb.addWidget(self.dark)
         self.act_reload = tb.addAction("Reload", self.reload)
+        tb.addSeparator()
+        self.energy_btn = QtWidgets.QToolButton()
+        self.energy_btn.setText("Energy: —")
+        self.energy_btn.setToolTip("Energy calibration (foil scans of the XANES GUI): "
+                                   "click to change")
+        self.energy_btn.clicked.connect(self.energy_dialog)
+        tb.addWidget(self.energy_btn)
         tb.addSeparator()
         self.flat_chk = QtWidgets.QCheckBox("Flat-field correction")
         self.flat_chk.setChecked(True)
@@ -1350,7 +1546,7 @@ class MainWindow(QtWidgets.QMainWindow):
         super().closeEvent(ev)
 
     def _set_enabled(self, on: bool):
-        for w in (self.act_reload, self.act_register, self.act_save, self.act_export,
+        for w in (self.act_reload, self.energy_btn, self.act_register, self.act_save, self.act_export,
                   self.act_save_shifts, self.act_load_shifts, self.btn_find,
                   self.btn_rect, self.btn_ellipse, self.btn_polygon, self.btn_keep,
                   self.btn_remove, self.reg_region_chk, self.norm_chk, self.slider,
@@ -1419,9 +1615,9 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         if dlg.exec_() != QtWidgets.QDialog.Accepted:
             return
-        vols, crop, b, workers = dlg.values()
+        vols, crop, b, workers, invert = dlg.values()
         self._open_with(vols[0].path, lambda p, s: io.load_volume_series(
-            vols, crop, b, p, s, workers=workers))
+            vols, crop, b, p, s, workers=workers, invert=invert))
 
     def _open_with(self, path, loader):
         t0 = time.time()
@@ -1439,6 +1635,8 @@ class MainWindow(QtWidgets.QMainWindow):
                        f"voxels (x×y×z, binning {scan.binning}"
                        + (f", crop z {c[0]}–{c[1]} y {c[2]}–{c[3]} x {c[4]}–{c[5]}" if c else "")
                        + ")")
+                if scan.info.get("inverted"):
+                    msg += "; sign inverted"
                 if scan.info.get("skipped"):
                     msg += f"; left out: {'; '.join(scan.info['skipped'])}"
             else:
@@ -1453,8 +1651,69 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._reload_fn:
             self._open_with(*self._reload_fn)
 
+    def _calibrate_on_open(self, scan: io.Scan):
+        """Aligned stacks saved with a calibration keep it; otherwise, if
+        enabled, the foil scan in force when the data were taken."""
+        if "energy_offset_saved" in scan.info:
+            if scan.energy_offset and not scan.info.get("calibration"):
+                scan.info["calibration"] = f"recorded energy − {scan.energy_offset:.2f} eV"
+            return
+        if not auto_calibrate_enabled():
+            return
+        rec = scan.recorded_energy
+        try:
+            cal = calibration.auto(rec[0], rec[-1], scan_time(scan))
+        except Exception:
+            cal = None
+        if cal is not None:
+            scan.set_energy_offset(cal.offset)
+            scan.info.update(calibration=cal.describe(), calibration_source=cal.source,
+                             calibration_element=cal.element)
+
+    def _update_energy_btn(self):
+        sc = self.scan
+        if sc is None:
+            self.energy_btn.setText("Energy: —")
+            return
+        if sc.energy_offset:
+            el = sc.info.get("calibration_element", "")
+            self.energy_btn.setText(f"Energy: −{sc.energy_offset:.2f} eV" + (f" ({el} foil)" if el else ""))
+            self.energy_btn.setStyleSheet("")
+        else:
+            self.energy_btn.setText("Energy: as recorded")
+            self.energy_btn.setStyleSheet("color: #d62728;")
+        self.energy_btn.setToolTip("Energy calibration — click to change.\n"
+                                   + (sc.info.get("calibration") or
+                                      "Energies as recorded (monochromator set points, "
+                                      "about 30 eV too high at 32-ID)."))
+
+    def energy_dialog(self):
+        if self.scan is None:
+            return
+        dlg = EnergyDialog(self, self.scan)
+        if dlg.exec_() != QtWidgets.QDialog.Accepted:
+            return
+        _settings().setValue("calibration/auto", dlg.auto.isChecked())
+        off, desc, src = dlg.values()
+        delta = off - self.scan.energy_offset
+        self.scan.set_energy_offset(off)
+        self.scan.info.update(calibration=desc, calibration_source=src,
+                              calibration_element=dlg.element())
+        self.scan.info.pop("energy_offset_saved", None)
+        # keep the pre/post-edge ranges on the same frames
+        for r in (self.pre_region, self.post_region):
+            a, b = r.getRegion()
+            r.setRegion((a - delta, b - delta))
+        self._maps = None
+        self._update_energy_btn()
+        self._show_frame()
+        self._replot_all()
+        self.statusBar().showMessage(f"Energy calibration: {desc or 'energies as recorded'}")
+
     def _set_scan(self, scan: io.Scan):
+        self._calibrate_on_open(scan)
         self.scan = scan
+        self._update_energy_btn()
         self.setWindowTitle(f"{APP} — {scan.info.get('series') or os.path.basename(scan.path)}"
                             + (" (3D)" if scan.is3d else ""))
         is3d = scan.is3d
@@ -1736,6 +1995,9 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self.img.setImage(frame, autoLevels=False)
         self.e_lbl.setText(f"{self.scan.energy[i]:.2f} eV  ({i + 1}/{self.scan.n})")
+        self.e_lbl.setToolTip(f"recorded {self.scan.recorded_energy[i]:.2f} eV, calibrated "
+                              f"− {self.scan.energy_offset:.2f} eV" if self.scan.energy_offset
+                              else "energy as recorded (no calibration)")
         self.e_lbl.setToolTip(os.path.basename(self.scan.info["files"][i])
                               if "files" in self.scan.info else "")
         self.e_line.show()
@@ -2317,8 +2579,9 @@ class MainWindow(QtWidgets.QMainWindow):
                                                         "CSV (*.csv);;Text (*.txt)")
         if not path:
             return
-        io.save_shifts(path, self.scan.energy, self.scan.shifts, self.scan.binning,
+        io.save_shifts(path, self.scan.recorded_energy, self.scan.shifts, self.scan.binning,
                        [f"source: {self.scan.path}",
+                        "energies as recorded (no calibration), so they match other scans",
                         f"registered at binning {self.scan.binning} (values here are full resolution)"])
         self.statusBar().showMessage(f"Saved shifts to {path}")
 
@@ -2342,7 +2605,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self, "Load shifts", f"{os.path.basename(path)} has {full.shape[1]}D shifts; "
                 f"this scan is {self.scan.ndim}D.")
             return
-        shifts, outside = io.shifts_for_scan(self.scan.energy, self.scan.binning, e_saved, full)
+        shifts, outside = io.shifts_for_scan(self.scan.recorded_energy, self.scan.binning, e_saved, full)
         what = f"Applied shifts from {os.path.basename(path)}"
         if outside:
             what += f" ({outside} energies outside the saved range used the nearest value)"
@@ -2371,7 +2634,9 @@ class MainWindow(QtWidgets.QMainWindow):
         hide = self.sample_mask if (self.bg_hide.isChecked() and self.sample_mask is not None) else None
         frac = self.mask.value() / 100.0
         attrs = {"source": self.scan.path, "binning": self.scan.binning,
-                 "background_subtracted": offset is not None}
+                 "background_subtracted": offset is not None,
+                 "energy_offset": self.scan.energy_offset,
+                 "energy_calibration": self.scan.info.get("calibration") or "as recorded"}
         if "crop" in self.scan.info:
             attrs["crop"] = np.asarray(self.scan.info["crop"])
 
@@ -2411,7 +2676,8 @@ class MainWindow(QtWidgets.QMainWindow):
                                                    f"y {c[2]}-{c[3]}, x {c[4]}-{c[5]}" if c else ""),
                 "coordinates below are loaded voxels: full resolution = crop start + "
                 "binning × (index + 0.5)",
-                "absorption = reconstructed value (tomocupy)"]
+                "absorption = reconstructed value (tomocupy)"
+                + (" × -1 (sign inverted at load)" if self.scan.info.get("inverted") else "")]
             if "files" in self.scan.info:
                 header.append("files: " + ", ".join(os.path.basename(f) for f in self.scan.info["files"]))
         else:
@@ -2420,6 +2686,10 @@ class MainWindow(QtWidgets.QMainWindow):
                                 ("flat-field correction: on, each image divided by its own reference; "
                                  "absorption = -ln(I/I0)") if self._flat_on() else
                                 "flat-field correction: OFF (raw images); absorption = -ln(I)"]
+        header.append("energy: " + (f"calibrated, {self.scan.info.get('calibration') or ''}"
+                                    f" (offset {self.scan.energy_offset:.2f} eV)"
+                                    if self.scan.energy_offset else
+                                    "as recorded (monochromator set points, no calibration)"))
         axes = "dz,dy,dx" if self.scan.is3d else "dy,dx"
         header.append("registration: " + (f"applied, shifts ({axes} px) per energy: " +
                       "; ".join(",".join(f"{v:.2f}" for v in row) for row in self.scan.shifts)
