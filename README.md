@@ -1,8 +1,8 @@
 # txm-xanes
 
-*Formerly **xanes2d-analysis** (renamed when 3D XANES was added). The old
-commands `xanes2d-analysis` / `xanes2d-refs` still work, as do the old
-`XANES2D_*` environment variables, the reference library in
+*Formerly **xanes2d-analysis** (renamed when 3D XANES was added). The commands
+are now `txm-xanes` and `txm-xanes-refs`. The old `XANES2D_*` environment
+variables, the reference library in
 `~/.xanes2d_analysis/references` and the saved settings. To switch an
 existing install: `pip uninstall xanes2d-analysis && pip install .`*
 

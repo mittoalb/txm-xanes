@@ -15,7 +15,7 @@ txm-xanes my_scan_001.h5 --bin 2   # open a file straight away
 At 32-ID it is installed in the `zview` conda environment, linked to
 `~/Software/xanes2d-analysis` (editable install: `git pull` there updates
 it). Elsewhere install it with `pip install .` in the `txm-xanes` folder.
-The old command name `xanes2d-analysis` still works.
+The command is `txm-xanes` (the old name `xanes2d-analysis` is gone).
 
 ## Which files it opens
 

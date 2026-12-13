@@ -17,9 +17,6 @@ docs = ["sphinx>=7", "sphinx_rtd_theme>=2", "myst_parser>=2"]
 [project.scripts]
 txm-xanes = "txm_xanes.gui:main"
 txm-xanes-refs = "txm_xanes.refs:main"
-# former names, kept so existing habits and scripts keep working
-xanes2d-analysis = "txm_xanes.gui:main"
-xanes2d-refs = "txm_xanes.refs:main"
 
 [tool.setuptools]
 packages = ["txm_xanes"]

@@ -23,7 +23,7 @@ from . import calibration, catalog, io, refs, registration, spectra
 
 pg.setConfigOptions(imageAxisOrder="row-major", antialias=True)
 
-APP = "XANES Analysis"
+APP = "txm-xanes"
 COLORS = ["#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2",
           "#17becf", "#bcbd22", "#1f77b4", "#7f7f7f"]
 XANES_GUI_CURVES = [os.path.expanduser(p) for p in (
@@ -2733,6 +2733,7 @@ def main(argv=None):
                     help="binning when loading (default 2)")
     args = ap.parse_args(argv)
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv[:1])
+    app.setApplicationName("txm-xanes")      # task bar / window class, also with python -m
     w = MainWindow()
     if args.bin:
         w.binning.setCurrentText(str(args.bin))
