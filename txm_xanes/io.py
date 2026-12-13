@@ -50,6 +50,14 @@ class Scan:
     info: dict = field(default_factory=dict)
     energy_offset: float = 0.0    # eV subtracted from the recorded energies
                                   # (foil calibration, see calibration.py)
+    use: Optional[np.ndarray] = None  # (N,) bool: energies used in spectra and
+                                      # maps (False = excluded, e.g. noise only)
+
+    def __post_init__(self):
+        if self.use is None or len(self.use) != len(self.energy):
+            self.use = np.ones(len(self.energy), bool)
+        else:
+            self.use = np.asarray(self.use, bool)
 
     @property
     def recorded_energy(self) -> np.ndarray:
@@ -177,6 +185,8 @@ def save_aligned(scan: Scan, path: str) -> None:
         # calibrated a second time when opened again
         f["exchange/energy"].attrs["energy_offset"] = scan.energy_offset
         f["exchange/energy"].attrs["calibration"] = scan.info.get("calibration", "")
+        f["exchange/use"] = np.asarray(scan.use, np.uint8)
+        f["exchange/use"].attrs["content"] = "1 = energy used, 0 = excluded (noise only or by hand)"
         if scan.shifts is not None:
             f["registration/shifts"] = scan.shifts
             f["registration/shifts"].attrs["columns"] = \
@@ -208,7 +218,8 @@ def load_aligned(path: str, progress=None, stop=None) -> Scan:
         energy = np.asarray(f["exchange/energy"][:], float)
         ea = f["exchange/energy"].attrs
         shifts = f["registration/shifts"][:] if "registration/shifts" in f else None
-        info = {"aligned_file": True, "source": str(f.attrs.get("source", ""))}
+        use = f["exchange/use"][:].astype(bool) if "exchange/use" in f else None
+        info = {"use_saved": use is not None, "aligned_file": True, "source": str(f.attrs.get("source", ""))}
         if "energy_offset" in ea:       # written by a version that knows calibration
             info["energy_offset_saved"] = float(ea["energy_offset"])
             if ea.get("calibration", ""):
@@ -218,7 +229,7 @@ def load_aligned(path: str, progress=None, stop=None) -> Scan:
         return Scan(path=path, energy=energy, od=od, raw=raw,
                     binning=int(f.attrs.get("binning", 1)), dark=float(f.attrs.get("dark", 0.0)),
                     shifts=shifts, info=info,
-                    energy_offset=info.get("energy_offset_saved", 0.0))
+                    energy_offset=info.get("energy_offset_saved", 0.0), use=use)
 
 
 def file_kind(path: str) -> str:

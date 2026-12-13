@@ -208,7 +208,8 @@ def register_stack(stack: np.ndarray, ref_index: int,
                    progress: Optional[Callable[[int, int], None]] = None,
                    stop: Optional[Callable[[], bool]] = None,
                    multiscale: bool = True, levels: Optional[int] = None,
-                   window: Optional[int] = None) -> np.ndarray:
+                   window: Optional[int] = None,
+                   use: Optional[np.ndarray] = None) -> np.ndarray:
     """Shifts (N, ndim) that register every frame (image or volume) to frame
     `ref_index`.
 
@@ -226,8 +227,14 @@ def register_stack(stack: np.ndarray, ref_index: int,
     multiscale (default): coarse-to-fine, see phase_correlation_multiscale
     (`levels`: pyramid levels, None = automatic; `window`: largest window
     per axis at the finer levels). Otherwise one full-resolution phase
-    correlation per frame."""
+    correlation per frame.
+
+    `use` (N,) bool: frames marked False (noise only) are not compared;
+    they get the shift of the nearest used frame, and in "neighbour" mode
+    the chain skips them."""
     n = stack.shape[0]
+    use = np.ones(n, bool) if use is None else np.asarray(use, bool).copy()
+    use[ref_index] = True
     sl = region_slices(region, stack.ndim - 1)
     if multiscale:
         lv = levels if levels is not None else auto_levels(stack[0][sl].shape)
@@ -243,11 +250,15 @@ def register_stack(stack: np.ndarray, ref_index: int,
     if mode == "neighbour":
         # walk outwards from the reference in both directions
         for order in (range(ref_index - 1, -1, -1), range(ref_index + 1, n)):
+            j = ref_index                                    # last used frame towards ref
             for i in order:
                 if stop and stop():
                     raise InterruptedError
-                j = i + 1 if i < ref_index else i - 1        # neighbour towards ref
-                shifts[i] = shifts[j] + corr(stack[j][sl], stack[i][sl])
+                if use[i]:
+                    shifts[i] = shifts[j] + corr(stack[j][sl], stack[i][sl])
+                    j = i
+                else:
+                    shifts[i] = shifts[j]
                 done += 1
                 if progress:
                     progress(done, n - 1)
@@ -257,10 +268,13 @@ def register_stack(stack: np.ndarray, ref_index: int,
     for i in range(n):
         if stop and stop():
             raise InterruptedError
-        if i != ref_index:
+        if i != ref_index and use[i]:
             shifts[i] = corr(ref, stack[i][sl], ref_pyr)
         if progress:
             progress(i + 1, n)
+    good = np.flatnonzero(use)
+    for i in np.flatnonzero(~use):                           # nearest used frame
+        shifts[i] = shifts[good[np.argmin(np.abs(good - i))]]
     return shifts
 
 

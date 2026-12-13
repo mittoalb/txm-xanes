@@ -1,38 +1,81 @@
 # Energy calibration
 
-The energies stored in the data files are the **monochromator set points
-as recorded**, without correction. At 32-ID they are a few tens of eV
-too high: the Ni K edge (8333 eV) shows up at about 8365 eV. Edge
-energies read from spectra or from the edge-energy maps ({doc}`maps`) have
-to be corrected before they are compared with the literature or with
-references from other beamlines.
+The energies stored in the data files are the monochromator settings **as
+recorded**. At 32-ID they are a few tens of eV too high: the Ni K edge
+(8333 eV) appears at about 8365 eV. txm-xanes corrects this automatically
+when a dataset is opened, using the foil scan of the element measured by
+the beamline staff with the XANES GUI (**Calibrate** step). You normally
+only need to check that it happened.
 
-:::{note}
-The `EnergyCalibrationFileOne/Two` files that XANES 2D passes to
-`tomoscan energy` are *optics* tables (the motor positions that keep the
-image in focus at each energy). They do not correct the energy.
+## Check it
+
+Look at the **Energy** button in the toolbar after opening a dataset:
+
+| The button reads | Meaning | What to do |
+|---|---|---|
+| *Energy: −32.25 eV (Ni foil)* (example) | Energies are calibrated: 32.25 eV was subtracted, from the Ni foil scan in force when the data were taken. | Nothing. Hover over the button to see which foil scan was used. |
+| *Energy: as recorded* (red) | No correction: no foil scan of the element was found, the element could not be guessed from the energy range, or automatic calibration is off. | Click the button and choose a foil scan, or enter the offset by hand. |
+
+Everything after that (the energy axis, E0, the edge-energy maps, the
+exported energies) uses the calibrated energies. Differences between
+pixels or regions do not depend on the calibration.
+
+## Change it
+
+Click the **Energy** button to open the **Energy calibration** dialog:
+
+```{figure} images/energy_dialog.png
+:alt: Energy calibration dialog with the Ni foil scan
+:width: 80%
+
+The Ni foil scan in force for the data: its edge ("foil edge", red) is at
+8365.2 eV recorded, the tabulated Ni K edge (dashed) at 8333 eV, so
+32.25 eV is subtracted. Dotted green: the energy range of the data.
+Synthetic data, real foil scan.
+```
+
+Choose one of:
+
+- **As recorded (no correction)**.
+- **From a foil scan**: choose the element and one of its foil scans; the
+  one in force for your data is marked *← in force for this scan*. The
+  plot shows the derivative of the foil spectrum with the detected foil
+  edge (red), the tabulated edge (dashed) and the energy range of your
+  data (dotted green).
+- **Offset set by hand**: the number of eV to subtract.
+
+The line under the plot shows the resulting offset and energy range.
+**Calibrate automatically when a dataset is opened**: untick it to always
+start from the recorded energies (remembered).
+
+Changing the calibration keeps the pre- and post-edge ranges on the same
+energy points.
+
+:::{important}
+Always use the foil of the element you measured: the offset is different
+at each edge (it grows with energy).
 :::
 
-## Foil scans
+## How the offset is found
 
-The correction comes from the foil scans of the XANES GUI's **Calibrate**
-step: a reference metal foil is put in the beam, the monochromator is
-stepped through the edge, and the summed detector counts are saved as
-`Calibrated/<El>_calibrated[_cycleN].npy`. The foil's edge appears at the
-*recorded* energy where the tabulated edge of the element is, so
+A metal foil is put in the beam and the monochromator is stepped through
+its edge. The foil's edge appears at a **recorded** energy, while its true
+(tabulated) value is known:
 
 ```
 offset            = recorded foil edge − tabulated edge
 calibrated energy = recorded energy − offset
 ```
 
-The recorded foil edge is the **first inflection point** of −ln(counts),
-the same definition as the tabulated edge energies: the first maximum of
-the derivative that reaches at least half of the largest one. Ni, Co and Cu
-foils have two derivative peaks of similar height a few eV apart. Taking
-simply the steepest point would jump between them from scan to scan.
+The recorded foil edge is the first inflection point of the foil
+spectrum, the same definition as the tabulated edge energies.
 
-## Offsets in 2026
+The program guesses the element from the energy range of the data, then
+uses the foil scan **in force when the data were taken**: the newest foil
+scan of that element made before the data (or up to a day after). If all
+are later, the oldest one is used.
+
+Measured offsets in 2026, for orientation:
 
 | Foil (edge, eV) | Mar/Apr | Jul | Sep 22 | Nov 17 |
 |---|---|---|---|---|
@@ -43,91 +86,31 @@ simply the steepest point would jump between them from scan to scan.
 | Zn K (9659) | +48.5 | +47.0 | | |
 | Pt L3 (11564) | +67.5 | | | (Dec 11) +62.0 |
 
-- **From cycle to cycle** the offset at a given edge stays the same to
-  within about ±2 eV. That is about the energy step of most foil scans
-  (3–4 eV), so finer foil scans around the edge would pin it down better.
-- **Between edges** it changes (it grows with energy, as expected for an
-  angle offset of the monochromator). **Always use the foil of the element
-  you measured.**
+At a given edge the offset stays within about ±2 eV from cycle to cycle,
+about the energy step of most foil scans.
 
-## Where the foil scans are read from
+## What is saved
 
-1. `$TXM_XANES_CALIBRATED`, if set;
-2. the XANES GUI folder, `~/Software/xanes_gui/Calibrated` (on the
-   beamline computers);
-3. the copies shipped with txm-xanes, in `txm_xanes/foils/`
-   (`<El>_<YYYY-MM-DD>.txt`), so the calibration also works away from
-   the beamline.
+| Output | Energies |
+|---|---|
+| **Export spectra…** | Calibrated; a header line `# energy: calibrated, …` (or `as recorded`) says how. |
+| **Save maps…** | Edge energies calibrated; attributes `energy_offset` and `energy_calibration`. |
+| **Save aligned stack…** | `/exchange/energy` calibrated, attribute `energy_offset`. When reopened the file keeps this calibration (it is not corrected twice). |
+| **Save shifts…** | **As recorded**, so the shifts match other scans however each is calibrated. |
 
-For a dataset, the foil scan **in force when the data were taken** is
-used: the newest foil scan of the element made before the dataset (or up
-to a day after it). If all of them are later, the oldest one is used.
+## For beamline staff
 
-## In the app
+**Where foil scans are read from**, in this order:
 
-When a dataset is opened, the energies are **calibrated automatically**:
-the element is guessed from the energy range and the foil scan in force at
-the date of the data is used. The **Energy** button in the toolbar shows
-the result (e.g. *Energy: −32.25 eV (Ni foil)*); its tooltip says which foil
-scan was used. If no foil scan fits, it reads *Energy: as recorded* in red.
+1. the folder in `$TXM_XANES_CALIBRATED`, if set;
+2. the XANES GUI folder `~/Software/xanes_gui/Calibrated`
+   (`<El>_calibrated[_cycleN].npy`);
+3. the copies shipped with txm-xanes in `txm_xanes/foils/`
+   (`<El>_<YYYY-MM-DD>.txt`), so calibration also works away from the
+   beamline.
 
-Click it to open the **Energy calibration** dialog:
-
-```{figure} images/energy_dialog.png
-:alt: Energy calibration dialog with the Ni foil scan
-:width: 80%
-
-The Ni foil scan in force for the data: its edge (first inflection,
-"foil edge") is at 8365.2 eV recorded, the tabulated Ni K edge (dashed) at
-8333 eV, so 32.25 eV is subtracted. Dotted green: the energy range of the
-data. Synthetic data, real foil scan.
-```
-
-- **As recorded**: no correction.
-- **From a foil scan**: choose the element and one of its foil scans (the
-  one in force for the data is marked). The plot shows the derivative of
-  the foil's −ln(counts) with the detected edge (red), the tabulated edge
-  (grey) and the energy range of the data (green).
-- **Offset set by hand**.
-- **Calibrate automatically when a dataset is opened**: untick to always
-  start from the recorded energies.
-
-Changing the calibration keeps the pre- and post-edge ranges on the same
-energy points. Hovering over the energy label under the image shows the
-recorded energy of the frame too.
-
-What is recorded where:
-
-- **Export spectra…**: the energy column is calibrated; a header line
-  `# energy: calibrated, …` (or `as recorded`) says how.
-- **Save maps…**: edge energies are calibrated; the file has the attributes
-  `energy_offset` and `energy_calibration`.
-- **Save aligned stack…**: `/exchange/energy` is calibrated, with the
-  attribute `energy_offset`. Opened again, the file keeps that calibration
-  (it is not corrected a second time).
-- **Save shifts…** uses the **recorded** energies, so shifts match other
-  scans however each one is calibrated.
-
-## In Python
-
-```python
-from txm_xanes import calibration
-
-cal = calibration.auto(e_min=8300, e_max=8400)   # recorded energy range (eV)
-print(cal.describe())
-# recorded energy − 32.25 eV: Ni foil scan Ni_calibrated.npy has its edge
-# at 8365.2 eV, tabulated Ni K edge 8333.0 eV
-energies_calibrated = energies - cal.offset
-```
-
-`calibration.auto` guesses the element from the energy range. Pass
-`scan_time=` (seconds since the epoch, e.g. the file's modification time)
-to choose the foil scan in force at that date. `calibration.from_foil(path,
-"Ni")` uses one particular foil scan.
-
-## After each cycle's calibration (beamline staff)
-
-Copy the new foil scans into the package and commit them:
+**After each cycle's calibration**, copy the new foil scans into the
+package and commit them:
 
 ```bash
 python tools/update_foils.py            # reads ~/Software/xanes_gui/Calibrated
@@ -135,6 +118,26 @@ git add txm_xanes/foils && git commit -m "Foil scans, cycle ..."
 ```
 
 Each new `<El>_calibrated*.npy` becomes `txm_xanes/foils/<El>_<date>.txt`,
-dated by the file's modification time. Files already there are kept, so
-run it before the XANES GUI overwrites `<El>_calibrated.npy` at the next
-calibration. Rename the old one to `<El>_calibrated_cycleN.npy` as usual.
+dated by the file's modification time; files already there are kept. Run
+it before the XANES GUI overwrites `<El>_calibrated.npy` at the next
+calibration (and rename the old one to `<El>_calibrated_cycleN.npy` as
+usual).
+
+The `EnergyCalibrationFileOne/Two` files that XANES 2D passes to
+`tomoscan energy` are optics tables (motor positions that keep the image
+in focus); they do not correct the energy.
+
+**In Python:**
+
+```python
+from txm_xanes import calibration
+
+cal = calibration.auto(e_min=8300, e_max=8400)   # recorded energy range (eV)
+print(cal.describe())
+energies_calibrated = energies - cal.offset
+```
+
+`calibration.auto` guesses the element from the energy range; pass
+`scan_time=` (seconds since the epoch) to use the foil scan in force at
+that date. `calibration.from_foil(path, "Ni")` uses one particular foil
+scan.

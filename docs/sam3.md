@@ -1,14 +1,16 @@
 # Setting up and using SAM 3
 
-**SAM 3** (Meta's Segment Anything Model 3, "Segment Anything with
-Concepts") finds objects in an image from a short text prompt such as
-`particle`. txm-xanes can use it in **Background → Find sample**
-instead of the threshold, which helps with samples that a simple
-threshold separates badly (low contrast, touching particles, uneven
-background).
+**SAM 3** (Meta's Segment Anything Model 3) finds objects in an image
+from a short text prompt such as `particle`. txm-xanes can use it for
+**Find sample** ({doc}`background`) instead of the threshold, which helps
+with samples that a threshold separates badly (low contrast, touching
+particles, uneven background). It works for 2D scans only.
+
+You do not need SAM 3 to use txm-xanes; skip this page unless the
+threshold does not find your sample.
 
 SAM 3 is not part of txm-xanes. It runs in **its own Python
-environment**, which txm-xanes calls when you click
+environment** (not `zview`), which txm-xanes calls when you click
 **Find sample**. You set that environment up once.
 
 ## What you need
@@ -110,7 +112,8 @@ or `~/conda/envs` is found automatically.
 
 ## Using it
 
-1. Open and register the scan; check the red post-edge range on the plot.
+1. Open and register the scan. Tick **Normalize (edge step)** and check
+   that the red post-edge range lies above the edge.
 2. In the **Background** row choose **SAM 3** and type what to find in the
    prompt field (default `particle`). Short, concrete nouns work best:
    `particle`, `particles`, `cell`, `grain`, `crystal`, `fiber`.

@@ -91,7 +91,8 @@ def _line_fit_all(e: np.ndarray, y: np.ndarray, rng) -> Optional[np.ndarray]:
 
 def edge_maps(e: np.ndarray, stack: np.ndarray, pre: Sequence[float],
               post: Sequence[float], progress=None, stop=None,
-              block: int = 1 << 20, offset: Optional[np.ndarray] = None
+              block: int = 1 << 20, offset: Optional[np.ndarray] = None,
+              frames: Optional[np.ndarray] = None
               ) -> Tuple[np.ndarray, np.ndarray]:
     """Per-pixel (voxel) edge step and edge energy for a (N, H, W) or
     (N, Z, Y, X) absorption stack.
@@ -105,11 +106,20 @@ def edge_maps(e: np.ndarray, stack: np.ndarray, pre: Sequence[float],
     NaN. Returns (step, edge energy in eV), each shaped like one frame.
     Works through `block` pixels at a time (volumes do not fit in memory
     as float64). `offset` (N,), if given, is subtracted from every frame
-    first (per-energy background level) without copying the stack."""
+    first (per-energy background level) without copying the stack.
+    `frames` (N,) bool, if given, selects the energies used (the others,
+    e.g. noise-only frames, are ignored)."""
     e = np.asarray(e, float)
-    n = stack.shape[0]
     fshape = stack.shape[1:]
-    y_all = stack.reshape(n, -1)
+    y_all = stack.reshape(stack.shape[0], -1)
+    if frames is not None and not np.all(frames):
+        idx = np.where(np.asarray(frames, bool))[0]
+        e = e[idx]
+        if offset is not None:
+            offset = np.asarray(offset, float)[idx]
+    else:
+        idx = None
+    n = len(e)
     npx = y_all.shape[1]
     step = np.full(npx, np.nan, np.float32)
     e_half = np.full(npx, np.nan, np.float32)
@@ -123,7 +133,8 @@ def edge_maps(e: np.ndarray, stack: np.ndarray, pre: Sequence[float],
     for k, a in enumerate(range(0, npx, block)):
         if stop and stop():
             raise InterruptedError
-        y = np.asarray(y_all[:, a:a + block], dtype=np.float64)
+        y = np.asarray(y_all[:, a:a + block] if idx is None else y_all[idx, a:a + block],
+                       dtype=np.float64)
         if offset is not None:
             y = y - np.asarray(offset, float)[:, None]
         c_pre, c_post = _line_fit_all(e, y, pre), _line_fit_all(e, y, post)

@@ -19,7 +19,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from . import background as bgm
 from . import sam3_backend
-from . import calibration, catalog, io, refs, registration, spectra, theme
+from . import calibration, catalog, io, quality, refs, registration, spectra, theme
 
 pg.setConfigOptions(imageAxisOrder="row-major", antialias=True)
 
@@ -774,6 +774,75 @@ def auto_calibrate_enabled() -> bool:
     return _settings().value("calibration/auto", True, type=bool)
 
 
+def auto_exclude_enabled() -> bool:
+    return _settings().value("frames/auto_exclude", True, type=bool)
+
+
+class FramesDialog(QtWidgets.QDialog):
+    """Tick the energies used in spectra, maps and export. Frames that
+    hold only noise (no structure, or nothing like the other frames) are
+    unticked automatically when a scan is opened."""
+
+    def __init__(self, parent, scan: io.Scan):
+        super().__init__(parent)
+        self.setWindowTitle("Energies used")
+        self.resize(460, 520)
+        self.scan = scan
+        scores = scan.info.get("frame_scores")
+        self.noisy = scan.info.get("frames_noisy")
+        if self.noisy is None:
+            self.noisy = np.zeros(scan.n, bool)
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.addWidget(QtWidgets.QLabel(
+            "Unticked energies are left out of the spectra, edge maps, background "
+            "and export.\n'noise' = the frame looks like noise only: little structure, "
+            "little resemblance to the other frames, or (2D) almost no beam."))
+        self.list = QtWidgets.QListWidget()
+        for i, e in enumerate(scan.energy):
+            txt = f"{i + 1:3d}   {e:9.2f} eV"
+            if scores is not None:
+                txt += f"    structure {scores[0][i]:5.2f}   similarity {scores[1][i]:5.2f}"
+                if np.isfinite(scores[2][i]):
+                    txt += f"   beam {100 * scores[2][i]:4.0f}%"
+            if self.noisy[i]:
+                txt += "   noise"
+            it = QtWidgets.QListWidgetItem(txt)
+            it.setFlags(it.flags() | QtCore.Qt.ItemIsUserCheckable)
+            it.setCheckState(QtCore.Qt.Checked if scan.use[i] else QtCore.Qt.Unchecked)
+            if self.noisy[i]:
+                it.setForeground(QtGui.QColor("#e8a33d"))
+            self.list.addItem(it)
+        f = self.list.font()
+        f.setFamily("monospace")
+        self.list.setFont(f)
+        lay.addWidget(self.list, 1)
+        row = QtWidgets.QHBoxLayout()
+        for label, fn in (("Select all", lambda: self._set(np.ones(scan.n, bool))),
+                          ("Select none", lambda: self._set(np.zeros(scan.n, bool))),
+                          ("Exclude noise", lambda: self._set(~self.noisy))):
+            b = QtWidgets.QPushButton(label)
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.auto = QtWidgets.QCheckBox("Untick noise-only energies automatically when opening data")
+        self.auto.setChecked(auto_exclude_enabled())
+        lay.addWidget(self.auto)
+        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok |
+                                        QtWidgets.QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+
+    def _set(self, use):
+        for i in range(self.list.count()):
+            self.list.item(i).setCheckState(QtCore.Qt.Checked if use[i] else QtCore.Qt.Unchecked)
+
+    def selection(self) -> np.ndarray:
+        return np.array([self.list.item(i).checkState() == QtCore.Qt.Checked
+                         for i in range(self.list.count())])
+
+
 class EnergyDialog(QtWidgets.QDialog):
     """Energy calibration of the open scan: as recorded, from a foil scan of
     the XANES GUI (Calibrate), or a manual offset. Shows the foil scan's
@@ -1217,6 +1286,12 @@ class MainWindow(QtWidgets.QMainWindow):
                                    "click to change")
         self.energy_btn.clicked.connect(self.energy_dialog)
         tb.addWidget(self.energy_btn)
+        self.frames_btn = QtWidgets.QToolButton()
+        self.frames_btn.setText("Energies —")
+        self.frames_btn.setToolTip("Energies used in spectra and maps: tick / untick them. "
+                                   "Noise-only frames are unticked automatically.")
+        self.frames_btn.clicked.connect(self.frames_dialog)
+        tb.addWidget(self.frames_btn)
         tb.addSeparator()
         self.flat_chk = QtWidgets.QCheckBox("Flat-field correction")
         self.flat_chk.setChecked(True)
@@ -1546,7 +1621,7 @@ class MainWindow(QtWidgets.QMainWindow):
         super().closeEvent(ev)
 
     def _set_enabled(self, on: bool):
-        for w in (self.act_reload, self.energy_btn, self.act_register, self.act_save, self.act_export,
+        for w in (self.act_reload, self.energy_btn, self.frames_btn, self.act_register, self.act_save, self.act_export,
                   self.act_save_shifts, self.act_load_shifts, self.btn_find,
                   self.btn_rect, self.btn_ellipse, self.btn_polygon, self.btn_keep,
                   self.btn_remove, self.reg_region_chk, self.norm_chk, self.slider,
@@ -1644,6 +1719,11 @@ class MainWindow(QtWidgets.QMainWindow):
                        f"{scan.energy[0]:.1f}–{scan.energy[-1]:.1f} eV, images "
                        f"{sh[2]}×{sh[1]} (binning {scan.binning})"
                        + (f", {scan.info['n_flats']} references" if "n_flats" in scan.info else ""))
+            ex = ~scan.use
+            if ex.any():
+                why = ("noise only" if scan.info.get("frames_auto") else "as saved")
+                msg += (f"; {ex.sum()} energies excluded ({why}): "
+                        + ", ".join(f"{v:.1f}" for v in scan.energy[ex]) + " eV")
             self.statusBar().showMessage(f"{msg} — {time.time() - t0:.1f} s")
         self._run(f"Loading {os.path.basename(path)}…", loader, done)
 
@@ -1710,10 +1790,72 @@ class MainWindow(QtWidgets.QMainWindow):
         self._replot_all()
         self.statusBar().showMessage(f"Energy calibration: {desc or 'energies as recorded'}")
 
+    # ── energies used (noise-only frames excluded) ─────────────────────
+    def _check_frames(self, scan: io.Scan):
+        """Score every frame; untick the noise-only ones (unless the file
+        is an aligned stack that saved its own selection, or automatic
+        exclusion is switched off)."""
+        try:
+            scores = quality.frame_scores(scan.od, scan.raw)
+            noisy = quality.noise_frames(scan.od, scores)
+        except Exception:
+            scores, noisy = None, np.zeros(scan.n, bool)
+        scan.info["frame_scores"] = scores
+        scan.info["frames_noisy"] = noisy
+        if scan.info.get("use_saved"):
+            return
+        if auto_exclude_enabled():
+            scan.use = ~noisy
+            scan.info["frames_auto"] = bool(noisy.any())
+
+    def _used(self) -> np.ndarray:
+        return self.scan.use
+
+    def _e_used(self) -> np.ndarray:
+        """Energies with NaN for the excluded frames (never in a range)."""
+        return np.where(self.scan.use, self.scan.energy, np.nan)
+
+    def _update_frames_btn(self):
+        sc = self.scan
+        if sc is None:
+            self.frames_btn.setText("Energies —")
+            return
+        k = int(sc.use.sum())
+        self.frames_btn.setText(f"Energies {k}/{sc.n}…")
+        self.frames_btn.setStyleSheet("" if k == sc.n else "color: #e8a33d;")
+
+    def frames_dialog(self):
+        if self.scan is None:
+            return
+        dlg = FramesDialog(self, self.scan)
+        if dlg.exec_() != QtWidgets.QDialog.Accepted:
+            return
+        _settings().setValue("frames/auto_exclude", dlg.auto.isChecked())
+        use = dlg.selection()
+        if use.sum() < 2:
+            QtWidgets.QMessageBox.warning(self, "Energies", "Keep at least 2 energies.")
+            return
+        if np.array_equal(use, self.scan.use):
+            return
+        self.scan.use = use
+        self.scan.info["frames_auto"] = False
+        self._maps = None
+        self._update_frames_btn()
+        if self.sample_mask is not None:
+            self._reset_background(keep_threshold=True)
+        self._show_frame()
+        self._replot_all()
+        ex = self.scan.energy[~use]
+        self.statusBar().showMessage(
+            f"{use.sum()} of {self.scan.n} energies used"
+            + (f"; excluded: {', '.join(f'{v:.1f}' for v in ex)} eV" if len(ex) else ""))
+
     def _set_scan(self, scan: io.Scan):
         self._calibrate_on_open(scan)
+        self._check_frames(scan)
         self.scan = scan
         self._update_energy_btn()
+        self._update_frames_btn()
         self.setWindowTitle(f"{APP} — {scan.info.get('series') or os.path.basename(scan.path)}"
                             + (" (3D)" if scan.is3d else ""))
         is3d = scan.is3d
@@ -1948,7 +2090,8 @@ class MainWindow(QtWidgets.QMainWindow):
                                                self._cut_stack(self._active_abs_stack()),
                                                self.pre_region.getRegion(),
                                                self.post_region.getRegion(),
-                                               offset=self._bg_levels())
+                                               offset=self._bg_levels(),
+                                               frames=self.scan.use)
             finally:
                 QtWidgets.QApplication.restoreOverrideCursor()
         return self._maps
@@ -1994,7 +2137,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self._levels_set = True
         else:
             self.img.setImage(frame, autoLevels=False)
-        self.e_lbl.setText(f"{self.scan.energy[i]:.2f} eV  ({i + 1}/{self.scan.n})")
+        self.e_lbl.setText(f"{self.scan.energy[i]:.2f} eV  ({i + 1}/{self.scan.n})"
+                           + ("" if self.scan.use[i] else "  — excluded"))
         tip = (f"recorded {self.scan.recorded_energy[i]:.2f} eV, calibrated "
                f"− {self.scan.energy_offset:.2f} eV" if self.scan.energy_offset
                else "energy as recorded (no calibration)")
@@ -2029,7 +2173,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
-            self._contrast = bgm.contrast_image(self.scan.energy, self._active_abs_stack(),
+            self._contrast = bgm.contrast_image(self._e_used(), self._active_abs_stack(),
                                                 self.post_region.getRegion())
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
@@ -2137,7 +2281,7 @@ class MainWindow(QtWidgets.QMainWindow):
             keep_threshold = False
             self.statusBar().showMessage("Sample moved: press Find sample again for a new SAM 3 mask.", 8000)
         if keep_threshold and self.sample_mask is not None and self.scan is not None:
-            self._contrast = bgm.contrast_image(self.scan.energy, self._active_abs_stack(),
+            self._contrast = bgm.contrast_image(self._e_used(), self._active_abs_stack(),
                                                 self.post_region.getRegion())
             self._segment()
             return
@@ -2374,16 +2518,20 @@ class MainWindow(QtWidgets.QMainWindow):
             return None, None
         if not self.norm_chk.isChecked():
             return values, None
-        norm, e0, _ = spectra.normalize(self.scan.energy, values,
+        u = self._used()
+        norm, e0, _ = spectra.normalize(self.scan.energy[u], values[u],
                                         self.pre_region.getRegion(),
                                         self.post_region.getRegion())
-        return norm, e0
+        out = np.full(len(values), np.nan)
+        out[u] = norm
+        return out, e0
 
     def _replot(self, sp: Spectrum):
         y, e0 = self._shown(sp.values)
         if y is None:
             return
-        sp.curve.setData(self.scan.energy, y, connect="finite")
+        u = self._used()
+        sp.curve.setData(self.scan.energy[u], y[u], connect="finite")
         sp.curve.setVisible(sp.item.checkState() == QtCore.Qt.Checked)
         if e0 is not None and sp.item is self.list.currentItem():
             self.e0_lbl.setText(f"E0 ({sp.name}) = {e0:.1f} eV")
@@ -2464,7 +2612,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         y, _ = self._shown(sp.values)
         e_ref, mu_ref = self._ref_shown()
-        rf = spectra.r_factor(self.scan.energy, y, e_ref, mu_ref)
+        u = self._used()
+        rf = spectra.r_factor(self.scan.energy[u], y[u], e_ref, mu_ref)
         self.rf_lbl.setText(f"R-factor {sp.name} vs reference: {rf:.4g}")
 
     # ── reference ───────────────────────────────────────────────────────
@@ -2519,7 +2668,10 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.scan is None:
             return
         region = self._reg_region()
-        dlg = RegisterDialog(self, self.scan, self.slider.value(), region is not None)
+        cur = self.slider.value()
+        good = np.flatnonzero(self.scan.use)          # never default to an excluded frame
+        cur = int(good[np.argmin(np.abs(good - cur))]) if len(good) else cur
+        dlg = RegisterDialog(self, self.scan, cur, region is not None)
         if dlg.exec_() != QtWidgets.QDialog.Accepted:
             return
         ref_i = dlg.ref.value() - 1
@@ -2531,13 +2683,14 @@ class MainWindow(QtWidgets.QMainWindow):
         # Compare the images as shown (corrected or raw); the shifts are then
         # applied to both stacks so the toggle stays consistent.
         compare = od if self._flat_on() else raw
+        use = self.scan.use.copy()
         if self.scan.is3d:
             self.statusBar().showMessage("Registering volumes (3D phase correlation) — "
                                          "a registration region makes it much faster.")
 
         def compute(p, s):
             return registration.register_stack(compare, ref_i, region, up, smooth, mode, p, s,
-                                               multiscale=ms, levels=lv)
+                                               multiscale=ms, levels=lv, use=use)
 
         def computed(shifts):
             self._preview_and_apply(
@@ -2631,18 +2784,21 @@ class MainWindow(QtWidgets.QMainWindow):
         if not path:
             return
         e, pre, post = self.scan.energy, self.pre_region.getRegion(), self.post_region.getRegion()
+        use = self.scan.use.copy()
         stack, offset = self._active_abs_stack(), self._bg_levels()
         hide = self.sample_mask if (self.bg_hide.isChecked() and self.sample_mask is not None) else None
         frac = self.mask.value() / 100.0
         attrs = {"source": self.scan.path, "binning": self.scan.binning,
                  "background_subtracted": offset is not None,
                  "energy_offset": self.scan.energy_offset,
-                 "energy_calibration": self.scan.info.get("calibration") or "as recorded"}
+                 "energy_calibration": self.scan.info.get("calibration") or "as recorded",
+                 "energies_excluded": e[~use]}
         if "crop" in self.scan.info:
             attrs["crop"] = np.asarray(self.scan.info["crop"])
 
         def run(p, s):
-            step, e_half = spectra.edge_maps(e, stack, pre, post, p, s, offset=offset)
+            step, e_half = spectra.edge_maps(e, stack, pre, post, p, s, offset=offset,
+                                             frames=use)
             if hide is not None:
                 step[~hide] = np.nan
                 e_half[~hide] = np.nan
@@ -2719,6 +2875,12 @@ class MainWindow(QtWidgets.QMainWindow):
             cols["reference"] = np.interp(e, e_ref, mu_ref, left=np.nan, right=np.nan)
         if b is not None:
             cols["background"] = b
+        u = self._used()
+        if not u.all():
+            header.append("energies excluded (noise only / unticked), rows left out: "
+                          + ", ".join(f"{v:.2f}" for v in e[~u]) + " eV")
+            cols = {k: np.asarray(v)[u] for k, v in cols.items()}
+            e = e[u]
         spectra.write_csv(path, e, cols, header)
         self.statusBar().showMessage(f"Exported {len(shown)} spectra to {path}")
 
