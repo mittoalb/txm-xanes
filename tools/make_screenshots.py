@@ -28,7 +28,7 @@ from PyQt5 import QtCore, QtWidgets  # noqa: E402
 
 from synth import make_file, make_volume_series  # noqa: E402
 from test_catalog import make_beamline_folder  # noqa: E402
-from txm_xanes import gui, io, refs, registration  # noqa: E402
+from txm_xanes import gui, io, refs, registration, theme  # noqa: E402
 
 RECORDED_OFFSET = 32.0       # eV added to the synthetic energies
 
@@ -54,6 +54,7 @@ def main():
     out = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "docs", "images"))
     os.makedirs(out, exist_ok=True)
     app = QtWidgets.QApplication([])
+    theme.apply(app, "dark")        # the default look
     pg.setConfigOptions(antialias=True)
 
     def pump(t=0.3):

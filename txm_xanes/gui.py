@@ -19,7 +19,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from . import background as bgm
 from . import sam3_backend
-from . import calibration, catalog, io, refs, registration, spectra
+from . import calibration, catalog, io, refs, registration, spectra, theme
 
 pg.setConfigOptions(imageAxisOrder="row-major", antialias=True)
 
@@ -2731,9 +2731,15 @@ def main(argv=None):
                     "series, or a saved aligned stack")
     ap.add_argument("--bin", type=int, choices=(1, 2, 4), default=None,
                     help="binning when loading (default 2)")
+    ap.add_argument("--theme", choices=("dark", "light"), default=None,
+                    help="colours: dark (black, default) or light; remembered")
     args = ap.parse_args(argv)
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv[:1])
     app.setApplicationName("txm-xanes")      # task bar / window class, also with python -m
+    st = _settings()
+    if args.theme:
+        st.setValue("ui/theme", args.theme)
+    theme.apply(app, st.value("ui/theme", "dark"))
     w = MainWindow()
     if args.bin:
         w.binning.setCurrentText(str(args.bin))

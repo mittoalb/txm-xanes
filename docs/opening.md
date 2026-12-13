@@ -12,6 +12,9 @@ txm-xanes /data2/32ID/2026-11-…    # Datasets table on that folder
 txm-xanes my_scan_001.h5 --bin 2   # open a file straight away
 ```
 
+The window is black (dark theme). `txm-xanes --theme light` switches to Qt's
+light colours; the choice is remembered (`--theme dark` to go back).
+
 At 32-ID it is installed in the `zview` conda environment, linked to
 `~/Software/xanes2d-analysis` (editable install: `git pull` there updates
 it). Elsewhere install it with `pip install .` in the `txm-xanes` folder.
