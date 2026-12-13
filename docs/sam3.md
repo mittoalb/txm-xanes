@@ -2,13 +2,13 @@
 
 **SAM 3** (Meta's Segment Anything Model 3, "Segment Anything with
 Concepts") finds objects in an image from a short text prompt such as
-`particle`. xanes2d-analysis can use it in **Background → Find sample**
+`particle`. txm-xanes can use it in **Background → Find sample**
 instead of the threshold, which helps with samples that a simple
 threshold separates badly (low contrast, touching particles, uneven
 background).
 
-SAM 3 is not part of xanes2d-analysis. It runs in **its own Python
-environment**, which xanes2d-analysis calls when you click
+SAM 3 is not part of txm-xanes. It runs in **its own Python
+environment**, which txm-xanes calls when you click
 **Find sample**. You set that environment up once.
 
 ## What you need
@@ -26,7 +26,7 @@ From the SAM 3 instructions (<https://github.com/facebookresearch/sam3>):
   or a copy of the model file.
 
 :::{note}
-Without a GPU, xanes2d-analysis asks SAM 3 to run on the CPU. That is not
+Without a GPU, txm-xanes asks SAM 3 to run on the CPU. That is not
 a set-up the SAM 3 authors describe; it is very slow and may not work.
 Older GPUs (for example a GTX 1080 Ti) may not be supported by current
 PyTorch builds.
@@ -36,7 +36,7 @@ PyTorch builds.
 
 1. Sign in at <https://huggingface.co> (create an account if needed).
 2. Open <https://huggingface.co/facebook/sam3> and request access.
-   xanes2d-analysis uses the image model, `sam3.pt` from **facebook/sam3**.
+   txm-xanes uses the image model, `sam3.pt` from **facebook/sam3**.
    (The newer **SAM 3.1** checkpoints, `facebook/sam3.1`, are aimed at
    faster video tracking and are not needed here.)
 3. When access is granted, create an **access token** (Settings → Access
@@ -80,16 +80,16 @@ The second command downloads the model the first time (a few minutes)
 and prints `SAM 3 OK`. If it reports an access error (401 / gated repo),
 access was not granted yet or the login did not work.
 
-## 5. Tell xanes2d-analysis where SAM 3 is
+## 5. Tell txm-xanes where SAM 3 is
 
 Find the environment's Python: with `conda activate sam3`, run
 `which python` (for example `/home/<user>/miniconda3/envs/sam3/bin/python`).
 Then either:
 
-- in xanes2d-analysis choose **SAM 3** in the **Background** row, click
+- in txm-xanes choose **SAM 3** in the **Background** row, click
   the **…** next to the prompt and enter it in **SAM 3 Python**; or
-- set the environment variable `XANES2D_SAM3_PYTHON` to it before starting
-  xanes2d-analysis.
+- set the environment variable `TXM_XANES_SAM3_PYTHON` to it before starting
+  txm-xanes.
 
 An environment named `sam3` in `~/miniconda3/envs`, `~/anaconda3/envs`
 or `~/conda/envs` is found automatically.
@@ -117,7 +117,7 @@ or `~/conda/envs` is found automatically.
 3. Click **Find sample**. The status bar says SAM 3 is working; loading the
    model takes up to a minute or so, then the outline appears and the grey
    text says how many objects were found.
-4. If nothing is found, xanes2d-analysis shows the scores SAM 3 gave: try
+4. If nothing is found, txm-xanes shows the scores SAM 3 gave: try
    another prompt or a lower **score** in the settings. If too much is
    included, raise the score.
 5. Use **Subtract background** / **Hide background** as with the

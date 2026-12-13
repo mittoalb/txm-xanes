@@ -1,5 +1,5 @@
 """SAM 3 worker, run by the SAM 3 environment's Python (not by
-xanes2d-analysis's). It only needs numpy, Pillow, torch and sam3:
+txm-xanes's). It only needs numpy, Pillow, torch and sam3:
 
     python _sam3_worker.py request.json
 

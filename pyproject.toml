@@ -3,7 +3,7 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "xanes2d-analysis"
+name = "txm-xanes"
 version = "0.2.0"
 description = "XANES analysis for TXM XANES 2D scans and 3D XANES volume series: registration, spectra, edge maps"
 readme = "README.md"
@@ -15,8 +15,11 @@ test = ["pytest"]
 docs = ["sphinx>=7", "sphinx_rtd_theme>=2", "myst_parser>=2"]
 
 [project.scripts]
-xanes2d-analysis = "xanes2d_analysis.gui:main"
-xanes2d-refs = "xanes2d_analysis.refs:main"
+txm-xanes = "txm_xanes.gui:main"
+txm-xanes-refs = "txm_xanes.refs:main"
+# former names, kept so existing habits and scripts keep working
+xanes2d-analysis = "txm_xanes.gui:main"
+xanes2d-refs = "txm_xanes.refs:main"
 
 [tool.setuptools]
-packages = ["xanes2d_analysis"]
+packages = ["txm_xanes"]

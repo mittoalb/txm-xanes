@@ -1,12 +1,12 @@
 """Sample segmentation with SAM 3 (Meta, Segment Anything with Concepts).
 
 SAM 3 runs in its own environment (Python >= 3.12, PyTorch, a CUDA GPU, the
-`sam3` package and access to its Hugging Face checkpoints). xanes2d-analysis
+`sam3` package and access to its Hugging Face checkpoints). txm-xanes
 calls that environment's Python on `_sam3_worker.py` with the image and a
 text prompt, through temporary files — the same pattern as pystream's SAM 2
-backend — so xanes2d-analysis itself needs no PyTorch.
+backend — so txm-xanes itself needs no PyTorch.
 
-The SAM 3 Python is taken from, in order: the app setting, $XANES2D_SAM3_PYTHON,
+The SAM 3 Python is taken from, in order: the app setting, $TXM_XANES_SAM3_PYTHON,
 or the first `sam3` conda environment found in the usual places.
 """
 
@@ -32,11 +32,12 @@ SETUP_HELP = (
     "  pip install torch==2.10.0 torchvision --index-url https://download.pytorch.org/whl/cu128\n"
     "  git clone https://github.com/facebookresearch/sam3.git && pip install -e sam3\n"
     "  request access at https://huggingface.co/facebook/sam3, then (in that env): hf auth login\n"
-    "Then set its Python in 'SAM 3 settings' (or $XANES2D_SAM3_PYTHON).")
+    "Then set its Python in 'SAM 3 settings' (or $TXM_XANES_SAM3_PYTHON).")
 
 
 def find_python(configured: Optional[str] = None) -> Optional[str]:
-    for p in [configured, os.environ.get("XANES2D_SAM3_PYTHON")] + \
+    for p in [configured, os.environ.get("TXM_XANES_SAM3_PYTHON"),
+              os.environ.get("XANES2D_SAM3_PYTHON")] + \
              [os.path.expanduser(c) for c in _CANDIDATES]:
         if p and os.path.isfile(p) and os.access(p, os.X_OK):
             return p
@@ -59,7 +60,7 @@ def segment(image: np.ndarray, prompt: str = "particle", python: Optional[str] =
     py = find_python(python)
     if py is None:
         raise RuntimeError("no SAM 3 Python found.\n\n" + SETUP_HELP)
-    with tempfile.TemporaryDirectory(prefix="xanes2d_sam3_") as td:
+    with tempfile.TemporaryDirectory(prefix="txm_xanes_sam3_") as td:
         req = {"image_path": os.path.join(td, "image.npy"), "prompt": prompt,
                "out_masks": os.path.join(td, "masks.npy"),
                "out_info": os.path.join(td, "info.json"), "checkpoint": checkpoint,

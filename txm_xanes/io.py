@@ -169,7 +169,7 @@ def save_aligned(scan: Scan, path: str) -> None:
         if "crop" in scan.info:
             f.attrs["crop"] = np.asarray(scan.info["crop"])
         f.attrs["content"] = ("XANES 3D volumes" if scan.is3d else "XANES 2D stacks") + \
-            " aligned by xanes2d-analysis"
+            " aligned by txm-xanes"
 
 
 def load_aligned(path: str, progress=None, stop=None) -> Scan:
@@ -527,7 +527,7 @@ def save_shifts(path: str, energy: np.ndarray, shifts_binned: np.ndarray,
     full = np.asarray(shifts_binned, float) * binning
     cols = SHIFT_AXES[full.shape[1]]
     with open(path, "w") as fh:
-        fh.write("# xanes2d-analysis registration shifts\n")
+        fh.write("# txm-xanes registration shifts\n")
         fh.write(f"# {', '.join(cols)}: shift applied to each "
                  f"{'volume' if full.shape[1] == 3 else 'image'}, in full-resolution "
                  "pixels (" + ("slices, " if full.shape[1] == 3 else "") + "rows, columns)\n")

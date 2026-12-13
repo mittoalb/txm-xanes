@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from synth import make_file, make_volume_series                     # noqa: E402
-from xanes2d_analysis import catalog, io                             # noqa: E402
+from txm_xanes import catalog, io                             # noqa: E402
 
 
 def _tomo(path, e_kev, shape=(6, 8, 10)):

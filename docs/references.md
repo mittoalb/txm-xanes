@@ -5,21 +5,21 @@ oxides, salts).
 
 ## The reference library
 
-xanes2d-analysis keeps a local copy of the **IXAS XAS Data Library**
+txm-xanes keeps a local copy of the **IXAS XAS Data Library**
 (<https://xaslib.xrayabsorption.org>, public domain): 277 measured spectra,
 K edges of S, V, Cr, Mn, Fe, Co, Ni, Cu, Zn, As, Se, Sr, Mo, Cd and L
 edges of Ce, Eu, W, Pt, Au, Pb (about 6 MB).
 
 - On its **first start** the program downloads the library in the
   background (about 2 minutes) while you work; the status bar shows the
-  progress. Set the environment variable `XANES2D_NO_AUTO_DOWNLOAD=1` to
+  progress. Set the environment variable `TXM_XANES_NO_AUTO_DOWNLOAD=1` to
   turn this off.
 - To download or update later: **Load reference… → Download / update
-  library**, or in a terminal `xanes2d-refs download`
+  library**, or in a terminal `txm-xanes-refs download`
   (`--elements Ni Fe` for some only). Spectra already there are skipped.
-- `xanes2d-refs list --element Ni` lists what you have;
-  `xanes2d-refs where` prints the folder (`~/.xanes2d_analysis/references`;
-  set `XANES2D_REFS` to use another, for example a shared folder on a
+- `txm-xanes-refs list --element Ni` lists what you have;
+  `txm-xanes-refs where` prints the folder (`~/.txm_xanes/references`;
+  set `TXM_XANES_REFS` to use another, for example a shared folder on a
   computer without internet).
 
 ## Loading a reference

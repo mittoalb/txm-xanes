@@ -1,6 +1,6 @@
-# xanes2d-analysis: analysing XANES 2D and 3D scans
+# txm-xanes: analysing XANES 2D and 3D scans
 
-**xanes2d-analysis** opens the files written by **XANES 2D** (and by
+**txm-xanes** opens the files written by **XANES 2D** (and by
 DataMap's 2D XANES action) — and 3D XANES series of reconstructed volumes,
 see {doc}`xanes3d` — and turns them into spectra and maps:
 
@@ -14,7 +14,7 @@ see {doc}`xanes3d` — and turns them into spectra and maps:
    results.
 
 ```{figure} images/main_window.png
-:alt: The xanes2d-analysis window with an image, two spectra and a reference
+:alt: The txm-xanes window with an image, two spectra and a reference
 :width: 100%
 
 The window: the image at the selected energy (left), with a region (orange)
@@ -24,8 +24,8 @@ reference from the library (right). Synthetic demonstration data.
 
 ## Quick start
 
-1. Start it: `xanes2d-analysis`, `xanes2d-analysis /data/my_experiment` or
-   `xanes2d-analysis my_scan_001.h5`.
+1. Start it: `txm-xanes`, `txm-xanes /data/my_experiment` or
+   `txm-xanes my_scan_001.h5`.
 2. In the **Datasets** table ({doc}`datasets`) pick the experiment folder
    and double-click a dataset — or **Open…** a file. Keep **Binning** at 2
    for large images.

@@ -2,12 +2,12 @@
 
 The IXAS XAS Data Library (https://xaslib.xrayabsorption.org, public domain)
 holds curated, measured spectra of standards in XDI format. `download_ixas`
-copies them into the local library (default ~/.xanes2d_analysis/references,
-or $XANES2D_REFS), skipping files already there, and keeps an index.json
+copies them into the local library (default ~/.txm_xanes/references,
+or $TXM_XANES_REFS), skipping files already there, and keeps an index.json
 with element, edge, sample and source for each spectrum.
 
-Command line:  xanes2d-refs download [--elements Ni Fe]   |  list [--element Ni]
-               xanes2d-refs where
+Command line:  txm-xanes-refs download [--elements Ni Fe]   |  list [--element Ni]
+               txm-xanes-refs where
 """
 
 from __future__ import annotations
@@ -24,12 +24,21 @@ from typing import Callable, Dict, List, Optional
 import numpy as np
 
 IXAS_URL = "https://xaslib.xrayabsorption.org"
-USER_AGENT = "xanes2d-analysis (reference library download)"
+USER_AGENT = "txm-xanes (reference library download)"
 HC_EV_A = 12398.4198                      # eV·Å
 
 
+OLD_LIBRARY = "~/.xanes2d_analysis/references"      # before the rename to txm-xanes
+
+
 def library_dir() -> str:
-    return os.path.expanduser(os.environ.get("XANES2D_REFS", "~/.xanes2d_analysis/references"))
+    """$TXM_XANES_REFS (or the old $XANES2D_REFS), else ~/.txm_xanes/references
+    — or the library of the old name if only that one exists."""
+    env = os.environ.get("TXM_XANES_REFS") or os.environ.get("XANES2D_REFS")
+    if env:
+        return os.path.expanduser(env)
+    new, old = os.path.expanduser("~/.txm_xanes/references"), os.path.expanduser(OLD_LIBRARY)
+    return old if (not os.path.isdir(new) and os.path.isdir(old)) else new
 
 
 def _index_path() -> str:
@@ -228,7 +237,7 @@ def download_ixas(elements: Optional[List[str]] = None,
 # ── command line ──────────────────────────────────────────────────────────
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="xanes2d-refs",
+    ap = argparse.ArgumentParser(prog="txm-xanes-refs",
                                  description="Local library of reference XANES spectra")
     sub = ap.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("download", help="download / update from the IXAS XAS Data Library")

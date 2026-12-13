@@ -6,7 +6,7 @@ One entry per thing you can analyse:
 - 3D XANES series: tomography scans <sample>_<n>.h5 with the same <sample>
   at two or more energies; their reconstructions are looked up in the recon
   folder (<data folder>_rec by default) as <sample>_<n>_rec.h5;
-- aligned stack saved by xanes2d-analysis (2D or 3D);
+- aligned stack saved by txm-xanes (2D or 3D);
 - reconstructions without their raw scans (when the recon folder itself is
   opened, or the raw files are elsewhere), grouped into series the same way;
 - other tomography scans (one energy only) — listed as "Tomography",

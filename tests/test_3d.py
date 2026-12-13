@@ -10,8 +10,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from synth import make_volume_series                                # noqa: E402
-from xanes2d_analysis import background as bgm                      # noqa: E402
-from xanes2d_analysis import io, registration, spectra              # noqa: E402
+from txm_xanes import background as bgm                      # noqa: E402
+from txm_xanes import io, registration, spectra              # noqa: E402
 
 N_E = 21
 

@@ -14,7 +14,7 @@ the 2D or 3D workflow, depending on what it is.
   somewhere else.
 
 The last folder is remembered and listed again at the next start.
-`xanes2d-analysis /data2/32ID/2026-11-…` opens the app on a folder.
+`txm-xanes /data2/32ID/2026-11-…` opens the app on a folder.
 
 ## Rows
 

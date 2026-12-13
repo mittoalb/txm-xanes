@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from synth import make_file                                   # noqa: E402
-from xanes2d_analysis import io, registration, spectra        # noqa: E402
+from txm_xanes import io, registration, spectra        # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -126,7 +126,7 @@ def _xdi(tmp_path, name, cols, rows, extra=""):
 
 
 def test_xdi_reader_variants(tmp_path):
-    from xanes2d_analysis import refs
+    from txm_xanes import refs
     e = np.linspace(8300, 8400, 51)
     mu = 0.5 + 0.5 * np.tanh((e - 8333) / 3)
     i0 = np.full_like(e, 1e5)
@@ -182,7 +182,7 @@ def test_shifts_roundtrip_binning_and_interpolation(tmp_path):
 
 
 def test_segmentation_and_background_removal(tmp_path):
-    from xanes2d_analysis import background as bgm
+    from txm_xanes import background as bgm
     p = tmp_path / "flux_001.h5"
     energies, drifts, disc_a, disc_b = make_file(str(p), flux_jitter=0.05, drift_px=0)
     s = io.load_scan(str(p))
@@ -210,7 +210,7 @@ def test_sam3_backend_plumbing_with_stand_in():
     """Runs the real worker in a subprocess against a stand-in `sam3`
     package with SAM 3's interface (tests/fake_sam3); the real model needs a
     GPU environment with access to the checkpoints."""
-    from xanes2d_analysis import background as bgm, sam3_backend as sb
+    from txm_xanes import background as bgm, sam3_backend as sb
     import tempfile
     d = tempfile.mkdtemp()
     p = os.path.join(d, "s.h5")

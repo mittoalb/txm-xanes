@@ -1,7 +1,7 @@
 # 3D XANES: series of reconstructed volumes
 
 A 3D XANES measurement is one tomography scan per energy. After each scan is
-reconstructed (tomocupy), xanes2d-analysis treats the series like a 2D scan
+reconstructed (tomocupy), txm-xanes treats the series like a 2D scan
 with volumes instead of images: registration, background, spectra and edge
 maps all work in 3D.
 

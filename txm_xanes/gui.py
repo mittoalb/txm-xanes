@@ -271,7 +271,12 @@ class ScaleBarItem(pg.GraphicsWidgetAnchor, pg.GraphicsObject):
 
 
 def _settings() -> QtCore.QSettings:
-    return QtCore.QSettings("xanes2d-analysis", "xanes2d-analysis")
+    st = QtCore.QSettings("txm-xanes", "txm-xanes")
+    if not st.allKeys():                 # first start after the rename: keep the settings
+        old = QtCore.QSettings("xanes2d-analysis", "xanes2d-analysis")
+        for k in old.allKeys():
+            st.setValue(k, old.value(k))
+    return st
 
 
 def load_scalebar_settings() -> dict:
@@ -2208,8 +2213,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def start_auto_download(self):
         """First start: fetch the reference library in the background if the
-        local copy is empty (XANES2D_NO_AUTO_DOWNLOAD=1 turns this off)."""
-        if refs.load_index() or os.environ.get("XANES2D_NO_AUTO_DOWNLOAD"):
+        local copy is empty (TXM_XANES_NO_AUTO_DOWNLOAD=1 turns this off)."""
+        if refs.load_index() or os.environ.get("TXM_XANES_NO_AUTO_DOWNLOAD") or \
+                os.environ.get("XANES2D_NO_AUTO_DOWNLOAD"):
             return
         self.dl_job = Job(lambda p, s: refs.download_ixas(log=lambda m: None, progress=p, stop=s), self)
         self.dl_job.progress.connect(lambda i, n: self.statusBar().showMessage(

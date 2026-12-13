@@ -2,15 +2,15 @@
 
 ## Starting the program
 
-xanes2d-analysis is a separate program. Start it from a terminal in the
+txm-xanes is a separate program. Start it from a terminal in the
 environment where it is installed:
 
 ```bash
-xanes2d-analysis                          # then Open…
-xanes2d-analysis my_scan_001.h5 --bin 2   # open a file straight away
+txm-xanes                          # then Open…
+txm-xanes my_scan_001.h5 --bin 2   # open a file straight away
 ```
 
-It is installed with `pip install .` in the `xanes2d-analysis` folder.
+It is installed with `pip install .` in the `txm-xanes` folder.
 
 ## Which files it opens
 

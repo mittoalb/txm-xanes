@@ -40,8 +40,8 @@
 
 **The reference library is empty**
 : Click **Load reference… → Download / update library** (needs internet),
-  or run `xanes2d-refs download`. On a computer without internet, copy
-  the library folder from another one and point `XANES2D_REFS` to it.
+  or run `txm-xanes-refs download`. On a computer without internet, copy
+  the library folder from another one and point `TXM_XANES_REFS` to it.
 
 **The map or drop-down options are missing**
 : Restart the program after updating it.

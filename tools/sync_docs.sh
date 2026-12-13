@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Copy this package's user guide (docs/) into the 32-ID TXM Software User
-# Guide, section xanes2d_analysis. The pages here are the source.
+# Guide, section xanes2d_analysis (its folder there keeps the package's
+# former name). The pages here are the source.
 #   tools/sync_docs.sh [path/to/32id-gui-docs]
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

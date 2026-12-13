@@ -1,8 +1,14 @@
-# xanes2d-analysis
+# txm-xanes
+
+*Formerly **xanes2d-analysis** (renamed when 3D XANES was added). The old
+commands `xanes2d-analysis` / `xanes2d-refs` still work, as do the old
+`XANES2D_*` environment variables, the reference library in
+`~/.xanes2d_analysis/references` and the saved settings. To switch an
+existing install: `pip uninstall xanes2d-analysis && pip install .`*
 
 **User guide:** in [`docs/`](docs/index.md) (build: `pip install .[docs] &&
 sphinx-build -b html docs docs/_build/html`; Read the Docs config included).
-The same pages are the "xanes2d-analysis" section of the 32-ID TXM Software
+The same pages are the "txm-xanes" section of the 32-ID TXM Software
 User Guide (https://github.com/mittoalb/32id-gui-docs); edit them here and
 copy them over with `tools/sync_docs.sh`.
 
@@ -58,10 +64,10 @@ page "3D XANES".
 
 ```bash
 pip install .
-xanes2d-analysis                       # or: xanes2d-analysis scan_001.h5 --bin 2
-xanes2d-analysis /data2/32ID/2026-11-experiment     # Datasets table on that folder
-xanes2d-analysis /data/exp_rec/sample_095_rec.h5    # a 3D XANES series
-python -m xanes2d_analysis scan_001.h5
+txm-xanes                       # or: txm-xanes scan_001.h5 --bin 2
+txm-xanes /data2/32ID/2026-11-experiment     # Datasets table on that folder
+txm-xanes /data/exp_rec/sample_095_rec.h5    # a 3D XANES series
+python -m txm_xanes scan_001.h5
 ```
 
 ## SAM 3 (optional)
@@ -77,7 +83,7 @@ hf auth login
 ```
 
 Then set **SAM 3 Python** in the app (Background → SAM 3 → …) or
-`XANES2D_SAM3_PYTHON`. Full instructions: user guide, page
+`TXM_XANES_SAM3_PYTHON`. Full instructions: user guide, page
 "Setting up and using SAM 3".
 
 ## Reference spectra library
@@ -87,16 +93,16 @@ Measured spectra of standards from the **IXAS XAS Data Library**
 S–Cd and L edges of Ce, Eu, W, Pt, Au, Pb (about 6 MB).
 
 - The app downloads the library in the background **on its first start**
-  (when the local library is empty). Set `XANES2D_NO_AUTO_DOWNLOAD=1` to
+  (when the local library is empty). Set `TXM_XANES_NO_AUTO_DOWNLOAD=1` to
   turn this off.
-- Or download / update it any time: `xanes2d-refs download`
+- Or download / update it any time: `txm-xanes-refs download`
   (`--elements Ni Fe` for some only), or **Load reference… → Download /
   update library**. Files already present are skipped.
-- `xanes2d-refs list [--element Ni]` lists it; `xanes2d-refs where` shows
-  the folder: `~/.xanes2d_analysis/references` (set `XANES2D_REFS` to use
+- `txm-xanes-refs list [--element Ni]` lists it; `txm-xanes-refs where` shows
+  the folder: `~/.txm_xanes/references` (set `TXM_XANES_REFS` to use
   another, e.g. a shared one for the beamline).
 
 `pip install` itself does not download anything (pip builds wheels and skips
-custom install steps); the first start or `xanes2d-refs download` does.
+custom install steps); the first start or `txm-xanes-refs download` does.
 
 Tests: `pip install .[test] && pytest tests`.
