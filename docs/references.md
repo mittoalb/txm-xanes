@@ -39,20 +39,22 @@ Click **Load reference…**:
 
 **From file…** loads any other reference: XDI files (as from the IXAS
 library or Athena/Larch exports) or a plain two-column file (energy,
-absorption; text or `.npy`, energies in eV or keV — for example the XANES
-GUI `Calibrated/` curves).
+absorption; text or `.npy`, energies in eV or keV). The XANES GUI
+`Calibrated/` foil scans can be read this way too, but they hold detector
+counts, not absorption.
 
 ## Comparing
 
 The reference is drawn as a white dashed line and its name appears in the
 **Reference spectrum** box.
 
-- **Energy shift**: moves the reference in energy. The energies of your
-  scan are the recorded ones, about 30 eV too high at 32-ID (see
-  {doc}`calibration`). To compare with a library spectrum, set the shift to
-  the foil offset of the element, e.g. **+32** eV for Ni (the reference
-  moves up onto your uncorrected energies). Fine-tune with a standard you
-  measured yourself.
+- **Energy shift**: moves the reference in energy (positive = to higher
+  energy). Your scan's energies are normally calibrated with the foil scan
+  (see {doc}`calibration`), so library spectra line up with a shift near
+  0; fine-tune with a standard you measured yourself. If the **Energy**
+  button reads *Energy: as recorded*, your energies are about 30 eV too
+  high: set the shift to the foil offset of the element, e.g. **+32** eV
+  for Ni.
 - Tick **Normalize (edge step)** so both are normalised the same way.
 - **R-factor** (below the Spectra list): Σ(spectrum − reference)² /
   Σ spectrum² for the selected spectrum, over the energies both cover.

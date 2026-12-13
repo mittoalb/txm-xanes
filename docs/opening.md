@@ -21,8 +21,12 @@ The old command name `xanes2d-analysis` still works.
 
 Files written by **XANES 2D** (one file per scan, `…_001.h5`, `…_002.h5`)
 and by DataMap's 2D XANES action. A file must contain the sample images
-and the reference images; otherwise the program says it is not a XANES 2D
-file.
+and the reference images.
+
+**Open…** also takes a reconstructed volume `*_rec.h5` of a 3D XANES
+series (the whole series is found, see {doc}`xanes3d`) and a stack saved
+with **Save aligned stack…**. Any other file gives the message *not a
+XANES 2D file, a reconstruction or an aligned stack*.
 
 Scans taken with **Reference every N energies** in XANES 2D are fine: each
 image is matched to the reference recorded for it. A scan that was stopped
@@ -34,7 +38,7 @@ early opens with the energies that were completed.
 |---|---|
 | **Binning** | Averages 2×2 or 4×4 pixels while loading (1 = full resolution). Default 2. Binning makes loading and registration faster, needs less memory and reduces noise per pixel. A scan of about 100 energies at full camera resolution needs about 3 GB of memory. |
 | **Dark** | Camera dark level in counts, subtracted from images and references. XANES 2D files contain no dark images, so leave 0 unless you know the offset. |
-| **Reload** | Opens the same file again with the current **Binning** / **Dark** (this also undoes any registration). |
+| **Reload** | Opens the same file again with the current **Binning** / **Dark** (this also undoes any registration). A 3D series is read again with the same crop and binning. |
 
 The status bar shows what was loaded: number of energies, energy range,
 image size and the number of reference images.
@@ -63,8 +67,11 @@ look wrong.
 
 - **Energy** slider: steps through the energies; the label shows the
   energy and its number.
-- The drop-down below the image chooses **Absorption** or
-  **Transmission**, or one of the maps (see {doc}`maps`).
+- The drop-down below the image chooses **Absorption (−ln I/I0)** or
+  **Transmission (I/I0)**, or one of the maps, **Edge energy map** and
+  **Edge step map** (see {doc}`maps`). With the flat-field correction off
+  the first two read **Absorption (−ln I), raw** and **Intensity (counts),
+  raw**.
 - Drag the bar on the histogram (right of the image) to change the
   contrast.
 - Hover over the image: the status bar shows row, column and value.

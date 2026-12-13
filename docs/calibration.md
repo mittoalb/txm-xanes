@@ -77,9 +77,10 @@ Click it to open the **Energy calibration** dialog:
 :alt: Energy calibration dialog with the Ni foil scan
 :width: 80%
 
-The Ni foil scan in force for the data: its edge (first inflection, red
-line label) is at 8365.2 eV recorded, the tabulated Ni K edge at 8333 eV,
-so 32.25 eV is subtracted. Dotted green: the energy range of the data.
+The Ni foil scan in force for the data: its edge (first inflection,
+"foil edge") is at 8365.2 eV recorded, the tabulated Ni K edge (dashed) at
+8333 eV, so 32.25 eV is subtracted. Dotted green: the energy range of the
+data. Synthetic data, real foil scan.
 ```
 
 - **As recorded**: no correction.
@@ -92,8 +93,7 @@ so 32.25 eV is subtracted. Dotted green: the energy range of the data.
   start from the recorded energies.
 
 Changing the calibration keeps the pre- and post-edge ranges on the same
-energy points. The hover label of the energy slider gives the recorded
-energy too.
+energy points.
 
 What is recorded where:
 

@@ -14,15 +14,18 @@ see {doc}`xanes3d` — and turns them into spectra and maps:
    results.
 
 The energies in the files are the recorded monochromator energies, about
-30 eV too high at 32-ID. See {doc}`calibration` for the correction.
+30 eV too high at 32-ID. When a dataset is opened they are corrected with
+the foil scan of the element (**Energy** button in the toolbar); see
+{doc}`calibration`.
 
 ```{figure} images/main_window.png
 :alt: The txm-xanes window with an image, two spectra and a reference
 :width: 100%
 
-The window: the image at the selected energy (left), with a region (orange)
-and a clicked point (green); their normalised spectra and a Ni foil
-reference from the library (right). Synthetic demonstration data.
+The window: the Datasets table (left), the image at the selected energy
+with a clicked point (orange +) and two regions (green rectangle, red
+ellipse), and their normalised spectra with a Ni foil reference from the
+library (right). Synthetic demonstration data.
 ```
 
 ## Quick start

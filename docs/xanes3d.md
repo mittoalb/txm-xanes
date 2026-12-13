@@ -40,7 +40,8 @@ Choosing the crop on the XY and XZ previews (synthetic series).
 - **Crop**: drag the yellow boxes on the XY (top) and XZ (side) previews,
   or type the ranges. **XY preview at crop centre** re-reads the previews
   through the middle of your crop — use it to find the sample in z.
-- **Binning**: average b×b×b voxels while reading (4 is a good start).
+- **Binning**: average b×b×b voxels while reading (4 is a good start;
+  it starts at twice the toolbar **Binning**).
 - **Files read at once**: volumes read in parallel. On the beamline NFS, 4
   is about 2.7× faster than 1.
 
@@ -51,12 +52,12 @@ Choosing the crop on the XY and XZ previews (synthetic series).
   edge-energy map is meaningless. The dialog compares the lowest- and
   highest-energy volumes and ticks it when the series is inverted
   ("detected in this series"); the preview is shown with the sign that will
-  be loaded. In the 2026-11 data, the YuanS13 series are inverted, the
-  YuanS6/S7 series are not.
+  be loaded.
 
 The dialog shows the memory the loaded volumes will take and a rough reading
-time. Zeros (outside the reconstruction circle) become "no data". The energy
-calibration is applied as for 2D scans ({doc}`calibration`).
+time. Zeros (outside the reconstruction circle) become "no data". Volumes
+that are empty inside the crop are left out; the status bar lists them.
+The energy calibration is applied as for 2D scans ({doc}`calibration`).
 
 **Save aligned stack…** after registration writes the loaded (cropped,
 binned, aligned) volumes to one HDF5 file that opens again in seconds:
@@ -75,7 +76,10 @@ its spectrum with a Ni foil reference. Energies calibrated with the Ni foil.
 
 A row under the energy slider chooses the plane shown — **XY (z slice)**,
 **XZ (y slice)** or **YZ (x slice)** — and the slice. The label gives the
-slice in the loaded volume and in full-resolution voxels.
+slice in the loaded volume and in full-resolution voxels. The display
+drop-down shows **Absorption (reconstructed)** or the maps; **Flat-field
+correction**, **Dark** and **Transmission** do not apply and are greyed
+out.
 
 ## Registration
 

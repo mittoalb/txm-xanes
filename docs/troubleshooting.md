@@ -1,9 +1,14 @@
 # Troubleshooting
 
-**"… is not a XANES 2D file"**
-: The file has no sample and reference images in the XANES 2D layout.
-  Open the file written by XANES 2D (or DataMap's 2D XANES action), not
-  a TomoScan file or an aligned stack.
+**"…: not a XANES 2D file, a reconstruction or an aligned stack"**
+: The file is none of the kinds txm-xanes reads. Open the file written by
+  XANES 2D (or DataMap's 2D XANES action), a `*_rec.h5` reconstruction of
+  a 3D XANES series, or a stack saved with **Save aligned stack…**.
+
+**"… is a raw tomography scan"**
+: Its reconstruction was not found in `<data folder>_rec`. Reconstruct
+  the scans of the series (tomocupy) and open one of the `*_rec.h5` files
+  (see {doc}`xanes3d`).
 
 **Loading is slow or the computer runs out of memory**
 : Use **Binning** 2 or 4. A scan of about 100 energies at full resolution
@@ -25,6 +30,15 @@
 **The spectrum of a region does not change when I move it**
 : It updates when you release the mouse. If the region is outside the
   image, its spectrum is empty.
+
+**The energies are about 30 eV too high / the Energy button reads *Energy: as recorded* in red**
+: No foil scan of the element was found, or automatic calibration is off.
+  Click the **Energy** button and choose a foil scan or set the offset by
+  hand (see {doc}`calibration`).
+
+**3D: edge steps are negative, the edge-energy map makes no sense**
+: The reconstructions are probably negative. Open the series again and
+  tick **Invert sign** in the crop / binning dialog (see {doc}`xanes3d`).
 
 **The edge energy map is mostly blank**
 : Lower **Mask step <**, check that the blue and red ranges lie below and

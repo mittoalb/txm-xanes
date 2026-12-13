@@ -6,7 +6,7 @@ recomputed automatically when you register, switch the flat-field
 correction or move the pre/post-edge ranges.
 
 ```{figure} images/edge_energy_map.png
-:alt: Edge energy map with a scale bar
+:alt: Edge energy map of two particles
 :width: 100%
 
 Edge energy map: the two particles have edges about 12 eV apart and show
@@ -20,9 +20,10 @@ In the drop-down below the image choose:
 - **Edge energy map**: each pixel coloured by the energy where its
   spectrum reaches half of its edge step. Shifts of this energy usually
   follow oxidation state or phase (for most transition metals, a higher
-  edge energy means more oxidised). The energies are the recorded ones:
-  subtract the foil offset before comparing with literature values (see
-  {doc}`calibration`). Differences between pixels are not affected.
+  edge energy means more oxidised). The energies are calibrated with the
+  foil scan, like the energy axis (see {doc}`calibration`); with
+  *Energy: as recorded* they are about 30 eV too high. Differences
+  between pixels are not affected.
 - **Edge step map**: the size of the edge jump, which shows where the
   element is and how much of it.
 
@@ -40,9 +41,15 @@ still gives spectra. Choose **Absorption** again to return to the images.
 | Control | Meaning |
 |---|---|
 | Colour drop-down (**turbo**, viridis, …) | Colour scale. |
-| **Mask step < … % of max** | Edge energy map only: pixels whose edge step is smaller than this fraction of the largest step are left blank — there is too little of the element for a meaningful edge. |
+| **Mask step < … % of max** | Edge energy map only (default 15 %): pixels whose edge step is smaller than this fraction of the largest step (its 99th percentile) are left blank — there is too little of the element for a meaningful edge. |
 | Histogram (right) | Drag to set the colour range. |
 | Hover | The status bar shows the pixel's edge energy or edge step. |
+
+## Saving the maps
+
+**Save maps…** (toolbar) computes both maps for the whole image (3D: the
+whole volume) with the current ranges, background settings and mask, and
+writes them to HDF5 or TIFF; see {doc}`export`.
 
 ## How it is computed
 

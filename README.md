@@ -25,8 +25,8 @@ volume per energy (tomocupy `*_rec.h5`), see "3D XANES" below.
    taken only every N energies). Optional 2×/4× binning and dark level.
 2. **Register** the images: sub-pixel phase correlation of every image to a
    reference image (or chained through neighbouring energies), optionally
-   only inside a region you place on a sharp feature. You see the shifts
-   before applying them.
+   only inside a region you place on a sharp feature; multi-scale
+   (coarse-to-fine) by default. You see the shifts before applying them.
 3. **Spectra**: click a point (N×N average) or add rectangle / ellipse /
    polygon regions; each has its own spectrum, updated when you move it.
 4. **Normalize** (pre-edge line, edge step from the post-edge line) with
@@ -34,11 +34,12 @@ volume per energy (tomocupy `*_rec.h5`), see "3D XANES" below.
 5. **Compare** with a reference spectrum, with an energy shift and the
    R-factor against the selected spectrum. **Load reference…** opens the
    local reference library (see below), or any file: XDI, or two columns
-   (eV or keV, text or .npy — e.g. the XANES GUI `Calibrated/` curves).
+   (eV or keV, text or .npy).
 6. **Save / load shifts** (CSV, full-resolution pixels vs energy) to reuse
    one scan's registration on other scans that drift the same way.
 7. **Edge-energy and edge-step maps** (per-pixel half-step energy / edge
-   jump, with masking), and a scale bar.
+   jump, with masking), and a scale bar. **Save maps…** writes them for the
+   whole image to HDF5 or TIFF.
 8. **Background removal**: find the sample in the post-edge mean
    (automatic threshold, or **SAM 3** with a text prompt), subtract the
    per-energy background level, hide the background.
@@ -48,9 +49,13 @@ volume per energy (tomocupy `*_rec.h5`), see "3D XANES" below.
 ## Energy calibration
 
 The energies in the files are the recorded monochromator energies, about
-30 eV too high at 32-ID (Ni K edge at ~8365 eV). `txm_xanes.calibration`
-gets the offset from the XANES GUI foil scans (`Calibrated/`), using the
-foil of the measured element taken before the dataset:
+30 eV too high at 32-ID (Ni K edge at ~8365 eV). The app corrects them when
+a dataset is opened, with the offset from the XANES GUI foil scans
+(`Calibrated/`): the foil of the measured element in force when the data
+were taken. The **Energy** toolbar button shows the offset and opens a
+dialog to choose another foil scan, set it by hand or turn it off. Exported
+spectra, maps and aligned stacks record it; saved shifts use the recorded
+energies. In Python:
 
 ```python
 from txm_xanes import calibration
@@ -71,9 +76,10 @@ found and sorted by energy (energy from the reconstruction's
 mismatched sizes and repeated energies are left out and listed. Volumes are
 ~100 GB, so a dialog with XY / XZ previews sets the **crop and binning**, and
 shows the memory and reading time; files are read in parallel (4 at once by
-default). Then everything above works in 3D on the plane shown (XY, XZ or YZ
-slice): 3D registration (dz, dy, dx), volume segmentation and background,
-voxel (N×N×N) and slab-region spectra, edge maps of the slice, and
+default). Reconstructions where the sample came out negative are detected
+and the **Invert sign** box is ticked for them. Then everything above
+works in 3D on the plane shown (XY, XZ or YZ slice): 3D registration
+(dz, dy, dx), volume segmentation and background, voxel (N×N×N) and slab-region spectra, edge maps of the slice, and
 **Save maps…** for the whole volume (HDF5 or TIFF). **Save aligned stack…**
 writes the loaded volumes to one file that reopens in seconds. User guide:
 page "3D XANES".

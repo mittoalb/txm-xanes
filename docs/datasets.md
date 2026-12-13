@@ -41,10 +41,12 @@ The coloured strip and the **Status** column:
 - red — not reconstructed yet (or the recon folder is wrong);
 - grey — not a XANES dataset.
 
-**Pts** is the number of energies, **Range** the energies in eV, **Size**
+**Pts** is the number of energies, **Range** the energies in eV (as
+recorded, not calibrated), **Size**
 the image (x×y) or volume (x×y×z) size. Click a header to sort; the newest
-datasets come first. Type in **Filter** to find a sample, and choose
-2D / 3D / Aligned in the list next to it.
+datasets come first. Type in the filter field to find a sample, and choose
+**All XANES**, **XANES 2D**, **XANES 3D** or **Aligned** in the list next
+to it.
 
 **Double-click** a row, or press its **Open** button. The dataset open in
 the window is shown in bold. The panel can be hidden with **Datasets** in
