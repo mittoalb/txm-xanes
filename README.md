@@ -43,8 +43,10 @@ txm-xanes                       # or: python -m txm_xanes
    32-ID) are corrected automatically with the foil scan of the element
    in force when the data were taken (**Energy** toolbar button).
 4. **Register**: sub-pixel phase correlation (multi-scale), optionally
-   inside a region or chained through neighbouring energies; shifts can be
-   saved and reused on other scans.
+   inside a region or chained through neighbouring energies; optional
+   non-rigid step (local shifts in patches, smoothed deformation field) for
+   parts of the sample that move differently; shifts can be saved and
+   reused on other scans.
 5. **Spectra** of points and rectangle / ellipse / polygon regions;
    **normalization** with pre/post-edge ranges dragged on the plot.
 6. **Background removal**: find the sample (automatic threshold, or SAM 3

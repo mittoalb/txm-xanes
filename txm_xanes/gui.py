@@ -129,6 +129,45 @@ class RegisterDialog(QtWidgets.QDialog):
                              "the edge — neighbouring energies look alike. Small "
                              "errors add up along the chain.")
         f.addRow("Compare:", self.mode)
+        self.kind = QtWidgets.QComboBox()
+        self.kind.addItems(["Rigid (one shift per image)",
+                            "Non-rigid (shift, then local deformation)"])
+        self.kind.setToolTip(
+            "Non-rigid: after the shift, local shifts are measured in overlapping patches "
+            "and smoothed into a deformation field. For samples that deform, rotate "
+            "slightly or change magnification between energies. Slower.")
+        f.addRow("Type:", self.kind)
+        nr = QtWidgets.QHBoxLayout()
+        self.patch = QtWidgets.QSpinBox()
+        self.patch.setRange(16, 1024)
+        self.patch.setSingleStep(16)
+        self.patch.setValue(48 if scan.is3d else 128)
+        self.patch.setSuffix(" px")
+        self.patch.setToolTip("Size of the patches (half-overlapping). Smaller follows finer "
+                              "deformations but needs structure in every patch.")
+        self.max_local = QtWidgets.QDoubleSpinBox()
+        self.max_local.setRange(0.5, 100)
+        self.max_local.setSingleStep(0.5)
+        self.max_local.setValue(12.0 if scan.is3d else 32.0)
+        self.max_local.setSuffix(" px")
+        self.max_local.setToolTip("Largest local shift searched for, on top of the rigid shift.")
+        self.field_smooth = QtWidgets.QDoubleSpinBox()
+        self.field_smooth.setRange(0, 5)
+        self.field_smooth.setSingleStep(0.5)
+        self.field_smooth.setValue(1.0)
+        self.field_smooth.setToolTip("Smoothing of the deformation field, in patch spacings "
+                                     "(0 = none). Higher = stiffer.")
+        for lbl, w in (("patch", self.patch), ("max", self.max_local),
+                       ("smoothing", self.field_smooth)):
+            nr.addWidget(QtWidgets.QLabel(lbl))
+            nr.addWidget(w)
+        nr.addStretch()
+        self.nr_box = QtWidgets.QWidget()
+        self.nr_box.setLayout(nr)
+        nr.setContentsMargins(0, 0, 0, 0)
+        f.addRow("Non-rigid:", self.nr_box)
+        self.kind.currentIndexChanged.connect(lambda i: self.nr_box.setEnabled(i == 1))
+        self.nr_box.setEnabled(False)
         self.smooth = QtWidgets.QDoubleSpinBox()
         self.smooth.setRange(0, 10)
         self.smooth.setSingleStep(0.5)
@@ -182,10 +221,10 @@ class RegisterDialog(QtWidgets.QDialog):
 
 class ShiftsDialog(QtWidgets.QDialog):
     """Show the computed shifts; Apply or Discard."""
-    def __init__(self, parent, energy, shifts):
+    def __init__(self, parent, energy, shifts, local=None):
         super().__init__(parent)
         self.setWindowTitle("Registration shifts")
-        self.resize(560, 380)
+        self.resize(560, 380 if local is None else 460)
         v = QtWidgets.QVBoxLayout(self)
         pw = pg.PlotWidget()
         pw.addLegend()
@@ -199,11 +238,27 @@ class ShiftsDialog(QtWidgets.QDialog):
         if shifts.shape[1] == 3:
             pw.plot(energy, shifts[:, 0], pen="#2ca02c", symbol="o", symbolSize=5,
                     symbolBrush="#2ca02c", name="z (slices)")
+        if local is not None:          # non-rigid: size of the local deformation
+            pw.plot(energy, local.local_size(), pen=pg.mkPen("#d62728", style=QtCore.Qt.DashLine),
+                    symbol="t", symbolSize=6, symbolBrush="#d62728", name="local, largest")
+            pw.plot(energy, local.local_rms(), pen=pg.mkPen("#9467bd", style=QtCore.Qt.DashLine),
+                    symbol="t", symbolSize=6, symbolBrush="#9467bd", name="local, rms")
         v.addWidget(pw)
         mx = np.abs(shifts).max() if len(shifts) else 0
-        v.addWidget(QtWidgets.QLabel(
-            f"Largest shift {mx:.2f} px. Jumps far from the rest usually mean a "
-            "wrong match: try a registration region or the chained mode."))
+        text = (f"Largest shift {mx:.2f} px. Jumps far from the rest usually mean a "
+                "wrong match: try a registration region or the chained mode.")
+        if local is not None:
+            used = local.valid[np.any(local.valid.reshape(len(local.valid), -1), 1)]
+            frac = used.mean() * 100 if used.size else 0.0
+            text += (f"\nNon-rigid: {int(np.prod(local.grid.count))} patches of "
+                     f"{'×'.join(map(str, local.patch))} px; largest local shift "
+                     f"{local.local_size().max():.2f} px; {frac:.0f}% of the patches measured "
+                     "(the others, without structure, follow their neighbours). Local shifts "
+                     "that jump between energies mean a poor match: use larger patches or "
+                     "more smoothing.")
+        lab = QtWidgets.QLabel(text)
+        lab.setWordWrap(True)
+        v.addWidget(lab)
         bb = QtWidgets.QDialogButtonBox()
         bb.addButton("Apply", QtWidgets.QDialogButtonBox.AcceptRole)
         bb.addButton("Discard", QtWidgets.QDialogButtonBox.RejectRole)
@@ -2688,18 +2743,35 @@ class MainWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage("Registering volumes (3D phase correlation) — "
                                          "a registration region makes it much faster.")
 
-        def compute(p, s):
-            return registration.register_stack(compare, ref_i, region, up, smooth, mode, p, s,
-                                               multiscale=ms, levels=lv, use=use)
+        nonrigid = dlg.kind.currentIndex() == 1
+        nr_opts = dict(patch=dlg.patch.value(), max_shift=dlg.max_local.value(),
+                       field_smooth=dlg.field_smooth.value())
 
-        def computed(shifts):
-            self._preview_and_apply(
-                shifts, f"Registered to image {ref_i + 1} ({self.scan.energy[ref_i]:.1f} eV)")
+        def compute(p, s):
+            n = len(use)
+            k = 2 if nonrigid else 1
+            shifts = registration.register_stack(compare, ref_i, region, up, smooth, mode,
+                                                 lambda i, _n: p(i, k * n), s,
+                                                 multiscale=ms, levels=lv, use=use)
+            if not nonrigid:
+                return shifts
+            return registration.register_nonrigid(compare, ref_i, shifts,
+                                                  smooth=smooth, region=region,
+                                                  progress=lambda i, _n: p(n + i, 2 * n),
+                                                  stop=s, use=use, **nr_opts)
+
+        def computed(res):
+            what = f"Registered to image {ref_i + 1} ({self.scan.energy[ref_i]:.1f} eV)"
+            if nonrigid:
+                self._preview_and_apply(res.shifts, what + ", non-rigid", local=res)
+            else:
+                self._preview_and_apply(res, what)
         self._run("Registering…", compute, computed)
 
-    def _preview_and_apply(self, shifts, what: str):
-        """Show the shifts; on Apply, shift both stacks (corrected and raw)."""
-        if ShiftsDialog(self, self.scan.energy, shifts).exec_() != QtWidgets.QDialog.Accepted:
+    def _preview_and_apply(self, shifts, what: str, local=None):
+        """Show the shifts; on Apply, shift both stacks (corrected and raw).
+        `local` (registration.NonRigid): also warp with its local fields."""
+        if ShiftsDialog(self, self.scan.energy, shifts, local).exec_() != QtWidgets.QDialog.Accepted:
             self.statusBar().showMessage("Shifts discarded.")
             return
         od, raw = self.scan.od, self.scan.raw
@@ -2707,14 +2779,22 @@ class MainWindow(QtWidgets.QMainWindow):
         def apply(p, s):
             n = len(shifts)
             k = 1 if raw is None else 2
-            registration.apply_shifts(od, shifts, lambda i, _n: p(i, k * n))
-            if raw is not None:
-                registration.apply_shifts(raw, shifts, lambda i, _n: p(n + i, 2 * n))
+            for j, st in enumerate([od] + ([raw] if raw is not None else [])):
+                prog = (lambda j_: lambda i, _n: p(j_ * n + i, k * n))(j)
+                if local is not None:
+                    registration.apply_nonrigid(st, local, prog)
+                else:
+                    registration.apply_shifts(st, shifts, prog)
             return shifts
 
         def applied(sh):
             prev = self.scan.shifts
             self.scan.shifts = sh if prev is None else prev + sh
+            if local is not None:
+                self.scan.info.setdefault("nonrigid", []).append(
+                    f"patches {'x'.join(map(str, local.patch))} px, grid "
+                    f"{'x'.join(map(str, local.grid.count))}, largest local shift "
+                    f"{local.local_size().max():.2f} px")
             self._maps = None
             self._reset_background(keep_threshold=True)   # sample moved: re-segment
             self._show_frame()
@@ -2727,6 +2807,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.scan is None or self.scan.shifts is None:
             QtWidgets.QMessageBox.information(self, "Save shifts",
                                               "No shifts yet: register the images first.")
+            return
+        if self.scan.info.get("nonrigid") and QtWidgets.QMessageBox.question(
+                self, "Save shifts", "A non-rigid registration was applied: the file can hold "
+                "only its rigid part (one shift per energy), not the local deformation.\n\n"
+                "Save the rigid shifts anyway?") != QtWidgets.QMessageBox.Yes:
             return
         base = os.path.splitext(self.scan.path)[0] + "_shifts.csv"
         path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save shifts", base,
@@ -2851,6 +2936,9 @@ class MainWindow(QtWidgets.QMainWindow):
         header.append("registration: " + (f"applied, shifts ({axes} px) per energy: " +
                       "; ".join(",".join(f"{v:.2f}" for v in row) for row in self.scan.shifts)
                       if self.scan.shifts is not None else "none"))
+        for nr in self.scan.info.get("nonrigid", []):
+            header.append(f"registration: non-rigid deformation also applied ({nr}); the shifts "
+                          "above are its rigid part")
         b = self._bg_levels()
         if b is not None:
             nbg = int(self._background_px().sum())

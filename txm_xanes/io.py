@@ -191,6 +191,9 @@ def save_aligned(scan: Scan, path: str) -> None:
             f["registration/shifts"] = scan.shifts
             f["registration/shifts"].attrs["columns"] = \
                 "dz, dy, dx (voxels, binned)" if scan.is3d else "dy, dx (pixels, binned)"
+        if scan.info.get("nonrigid"):
+            f.require_group("registration").attrs["nonrigid"] = \
+                "; ".join(scan.info["nonrigid"]) + " (data warped; shifts are the rigid part)"
         f.attrs["source"] = scan.path
         f.attrs["binning"] = scan.binning
         f.attrs["dark"] = scan.dark
@@ -226,6 +229,8 @@ def load_aligned(path: str, progress=None, stop=None) -> Scan:
                 info["calibration"] = str(ea["calibration"])
         if "crop" in f.attrs:
             info["crop"] = tuple(int(v) for v in f.attrs["crop"])
+        if "registration" in f and "nonrigid" in f["registration"].attrs:
+            info["nonrigid"] = [str(f["registration"].attrs["nonrigid"])]
         return Scan(path=path, energy=energy, od=od, raw=raw,
                     binning=int(f.attrs.get("binning", 1)), dark=float(f.attrs.get("dark", 0.0)),
                     shifts=shifts, info=info,

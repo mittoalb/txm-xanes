@@ -95,7 +95,7 @@ reads **Absorption (reconstructed)**.
 
 | Step | In 3D |
 |---|---|
-| **Register…** | 3D shifts (dz, dy, dx). The registration region is the dashed box on the plane shown, through all slices. 3D registration is slow on large volumes: a region on a sharp feature makes it much faster and usually more reliable. Saved shift files have a dz column and work only for 3D series. |
+| **Register…** | 3D shifts (dz, dy, dx). The registration region is the dashed box on the plane shown, through all slices. 3D registration is slow on large volumes: a region on a sharp feature makes it much faster and usually more reliable. Saved shift files have a dz column and work only for 3D series. **Non-rigid** works in 3D too (patches of 48 voxels by default), for particles that move relative to each other. |
 | Registration reference | Choose a volume where the sample is **sharp**. If it is badly reconstructed (arcs or half-circles around the sample, doubled edges, typically a wrong rotation centre), every shift is wrong. Move the **Energy** slider to a clean volume before **Register…**. Badly reconstructed volumes cannot be registered well; reconstruct them again. |
 | **Find sample** | Segments the whole volume (**Threshold** only; **SAM 3** is greyed out). Background voxels are taken away from the sample and inside the reconstruction circle. |
 | Point | A click averages an N×N×N cube (**Point average**). |
